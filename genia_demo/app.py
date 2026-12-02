@@ -691,10 +691,14 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         whose tab closed without the app hearing of it would otherwise stay until a restart."""
         while True:
             time.sleep(CACHE_SECONDS / 4)
-            busy = set(running) | {session for session, _ in replaying}
+            # Snapshots: the request threads change both dicts meanwhile.
+            busy = set(list(running)) | {session for session, _ in list(replaying)}
             for folder in session_root.glob("*"):
-                touched = max((f.stat().st_mtime for f in folder.rglob("*")),
-                              default=folder.stat().st_mtime)
+                try:   # forget() may be deleting the same folder
+                    touched = max((f.stat().st_mtime for f in folder.rglob("*")),
+                                  default=folder.stat().st_mtime)
+                except OSError:
+                    continue
                 if folder.name not in busy and time.time() - touched > CACHE_SECONDS:
                     shutil.rmtree(folder, ignore_errors=True)
 
