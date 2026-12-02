@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
-"""Record the bundled example scenes, for the demo app to replay (``genia_demo/ui/replay.py``).
+"""Record the bundled example scenes, for the demo app to replay (``ui/replay.py``).
 
     python demo/record_examples.py                       # every bundled scene of every mode
     python demo/record_examples.py --mode image --scene <scene>

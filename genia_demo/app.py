@@ -5,32 +5,34 @@
 
     python demo/app.py                    # http://127.0.0.1:7860
     python demo/app.py --dev              # also the step table, the log, the run's files and
-                                          # dynamic scenes (ActionMesh, not on the Space yet)
+                                          # the method's DEV_MODES
     python demo/app.py --share            # also a public Gradio link
     python demo/app.py --work-dir DIR     # sessions and recordings (default: results/demo_app)
     python demo/app.py --in-process       # the method in this process (ZeroGPU), no worker
     python demo/app.py --no-intermediate  # the 3D view: the inputs, then the result (a run option)
 
-The method it runs is ``demo/method.py``, the one file here that names it: its modes
-(``run_demo.py`` settings), run options and choices, and steps. Each mode starts from the
-bundled scenes in ``demo/data``; "Add your own" masks an upload with SAM3, by naming the objects or
-by clicking them on the first view (SAM3 carries the clicks to the other views), and adds it
-to the scenes. **Reconstruct** runs ``demo/run_demo.py``'s recipe on the selected scene,
-``--low-vram`` included, in a warm worker (``genia_demo/ui/worker.py``): one process that loads the
-method's models as the app starts and keeps them between runs, so a click starts
-reconstructing at once. The 3D view shows the input cameras and depth cloud as soon as
-preprocessing has run, then the reconstruction. For a bundled example with a recorded run
-(``demo/record_examples.py``, into ``<work-dir>/replays``) Reconstruct plays that recording
-instead, in ~15 s and without a GPU, unless **Play recorded runs** is unticked or a run
-option or choice is off its default.
+This package names no method. The one it runs is the host's ``demo/method.py``, imported as
+``method`` (the README lists what it reads there): its modes (``run_demo.py`` settings), run
+options and choices, and steps. Each mode starts from the bundled scenes in ``demo/data``;
+"Add your own" masks an upload with SAM3, by naming the objects or by clicking them on the
+first view (SAM3 carries the clicks to the other views), and adds it to the scenes.
+**Reconstruct** runs ``demo/run_demo.py``'s recipe on the selected scene, ``--low-vram``
+included, in a warm worker (``ui/worker.py``): one process that loads the method's models
+as the app starts and keeps them between runs, so a click starts reconstructing at once.
+The 3D view shows the input cameras and depth cloud as soon as preprocessing has run, then
+the reconstruction. For a bundled example with a recorded run (``demo/record_examples.py``,
+into ``<work-dir>/replays``) Reconstruct plays that recording instead, in ~15 s and without
+a GPU, unless **Play recorded runs** is unticked or a run option or choice is off its
+default.
 
 What a visitor makes stays theirs and temporary: their uploads, SAM3's masks and their runs
 (examples included) go into a folder of their session (``<work-dir>/sessions/<session>``),
 listed only to them, and deleted when the session ends (the tab closes) or the app restarts;
 Gradio's own copies of uploaded and served files are deleted after ``CACHE_SECONDS``.
 
-The layout and the 3D view (3DView, ``submodules/3DView``, built by ``install.sh``) follow the
-GenerativeReconstruction framework's demo app; the look is 3DView's own (``genia_demo/ui/style.py``).
+The layout and the 3D view (3DView, the host's ``submodules/3DView``, built by its
+``install.sh``) follow the GenerativeReconstruction framework's demo app; the look is 3DView's
+own (``ui/style.py``).
 
 SAM3 runs in a child process, started on the first segmentation. On a GPU under
 ``ROOMY_GPU_GIB`` it is ended before each reconstruction (the two would not fit a 24 GB GPU
@@ -647,8 +649,8 @@ def gpu_policy(in_process: bool = False) -> tuple[bool, bool]:
 
 
 def new_runner(roomy: bool, in_process: bool = False):
-    """What runs the method: a warm worker process (``genia_demo/ui/worker.py``), or, for ZeroGPU,
-    this process itself (``genia_demo/ui/inprocess.py``)."""
+    """What runs the method: a warm worker process (``ui/worker.py``), or, for ZeroGPU, this
+    process itself (``ui/inprocess.py``)."""
     if in_process:
         os.environ.update(method.ENV)   # read once per process: before the models load
         return InProcess(warm=method.worker_overrides(roomy))

@@ -39,6 +39,7 @@ def _method_dir() -> Path:
 
     return Path(method.__file__).resolve().parent
 
+
 # Framing, each printed by the child on its own line and never shown to a visitor.
 READY = "__DEMO_WORKER_READY__"     # warm-up done: what follows belongs to a run
 RUN_END = "__DEMO_RUN_END__"        # a run ended; its exit code follows on the line

@@ -1,21 +1,38 @@
 # genia-demo
 
-The Gradio demo app shared by [GenIA](https://github.com/facebookresearch/GenIA) and its
-follow-up. Pick or upload a scene, mask its objects with SAM3 (by name or by clicks), and
-reconstruct it. The app runs the method in a warm worker process (or in its own process on a
-ZeroGPU Space), shows its progress in a 3D view, and replays recorded runs of the bundled
-examples without a GPU.
+The Gradio demo app of [GenIA](https://github.com/facebookresearch/GenIA) and its follow-up
+methods. Pick a bundled scene or upload your own, mask its objects with
+[SAM3](https://github.com/facebookresearch/sam3) by naming them or clicking them, and
+reconstruct them. The app:
 
-The app names no method. Each method's repository includes this one as a submodule at
-`submodules/genia-demo` and supplies the method side in its own `demo/` folder.
+- runs the method in a warm worker process, which keeps its models loaded between runs, or in
+  its own process on a Hugging Face ZeroGPU Space;
+- shows a run's progress in a 3D view ([3DView](https://github.com/s-esposito/3DView)):
+  the input cameras and depth first, then the method's intermediate results, then the
+  reconstruction;
+- replays recorded runs of the bundled examples in about 15 seconds, without a GPU;
+- keeps each visitor's uploads and runs in a session folder of their own, deleted when the
+  session ends.
 
-## How a method uses it
+The app names no method. A method's repository includes it as a submodule and supplies its
+own side in its `demo/` folder.
+
+## Requirements
+
+The method's environment provides these; this repository installs nothing:
+
+- Python 3.11 or later, `gradio` 5.49, `numpy`, `pillow`;
+- `sam3` importable, for masking uploads;
+- the 3DView bundle, built in the method's `submodules/3DView`;
+- a CUDA GPU for live runs. Replays and the interface run without one.
+
+## Using it from a method
 
 ```
-<method repo>/
+<method repository>/
 ├── demo/
-│   ├── app.py              # entry point: puts submodules/genia-demo on the path, runs genia_demo.app
-│   ├── record_examples.py  # the same for genia_demo.record_examples
+│   ├── app.py              # entry point (below)
+│   ├── record_examples.py  # the same, for genia_demo.record_examples
 │   ├── method.py           # the method side (below), imported as `method`
 │   ├── run_demo.py         # the method's recipe, which method.py calls
 │   └── data/<mode>/<scene> # the bundled example scenes
@@ -33,49 +50,60 @@ from pathlib import Path
 sys.path.insert(1, str(Path(__file__).resolve().parents[1] / "submodules" / "genia-demo"))
 from genia_demo.app import main  # noqa: E402
 
-main()
+if __name__ == "__main__":
+    main()
 ```
 
-The script's own folder (`demo/`) is first on the import path, so `import method` finds the
-method's `demo/method.py`. The package is put on the path from the method's own submodule rather
-than installed, so each method runs the commit it pins, even when several methods share a
-Python environment. The warm worker is a child process: it gets `demo/`'s path as an argument
-and imports `method` from there.
+Python puts the script's own folder (`demo/`) first on the import path, so `import method`
+finds the method's `demo/method.py`. The package goes on the path from the method's own
+submodule rather than being installed, so each method runs the commit it pins, even when
+several methods share one Python environment. The warm worker is a child process: it gets
+`demo/`'s path as an argument and imports `method` from there.
 
-## The method side (`demo/method.py`)
+`python demo/app.py --help` lists the app's options (`--dev`, `--share`, `--in-process`,
+`--work-dir`, ...).
+
+### The method side (`demo/method.py`)
 
 | Name | What the app does with it |
 |------|---------------------------|
-| `ROOT` | The method's repository root: `ROOT/demo/data` holds the example scenes, `ROOT/submodules/3DView/demo/dist` the 3D view's bundle (or `DEMO_VIEWER_DIST`), `ROOT/results/demo_app` the default work dir; runs start in it |
+| `ROOT` | The method's repository root. Example scenes are read from `ROOT/demo/data`, the 3D view's bundle from `ROOT/submodules/3DView/demo/dist` (or `DEMO_VIEWER_DIST`). The default work dir is `ROOT/results/demo_app`. Runs start in `ROOT` |
 | `NAME`, `TITLE` | Page title and header |
-| `MODES`, `DEV_MODES` | Settings offered, `{mode: header label}` (`DEV_MODES` only with `--dev`). Mode names are `image`, `multiview`, `dynamic`: the app's upload widgets depend on them |
-| `CLIP_FRAMES` | Frames a `dynamic` upload's video is sampled to |
-| `options(mode)`, `choices(mode)` | Checkboxes `(label, info, args if ticked, args if not)` and menus `(label, info, {choice: args})` |
+| `MODES`, `DEV_MODES` | Settings offered, `{mode: header label}` (`DEV_MODES` only with `--dev`). Mode names are `image`, `multiview` and `dynamic`: the upload widgets depend on them |
+| `CLIP_FRAMES` | Frames an uploaded video is sampled to, in `dynamic` |
+| `options(mode)` | Checkboxes: `(label, info, args if ticked, args if not)` |
+| `choices(mode)` | Menus: `(label, info, {choice: args})`, the first choice the default |
 | `RUN_ARGS` | Overrides added to every run |
-| `ENV` | The worker's environment additions |
+| `ENV` | Environment added for the worker |
 | `ENTRY` | What the worker runs, as `python <ENTRY> <overrides>` (`-m <package>` or a script) |
 | `REPLAYS_URL` | Where recordings of the examples are fetched from, or empty |
 | `LOW_VRAM_BELOW_GIB` | Below this much free GPU memory, Auto low-VRAM is on |
-| `run_overrides(mode, data_root, scene, low_vram, args)` | `(overrides, stage)`: one run's overrides, and a command to run first (or `None`) |
+| `run_overrides(mode, data_root, scene, low_vram, args)` | `(overrides, stage)`: one run's overrides, and a command to run before it (or `None`) |
 | `worker_overrides(roomy)` | Overrides added to every run of the warm worker |
-| `warmup(overrides)` (optional) | Loads models in the worker before the first click |
-| `run_in_process(overrides, stop_file)` | One run in this process (ZeroGPU); returns its exit status, `-SIGTERM` once `stop_file` appears |
-| `gpu_seconds(overrides)`, `stage_seconds(cmd)` | GPU time a ZeroGPU call asks for (`stage_seconds` only when a stage exists) |
-| `STEPS`, `PHASES` | The step table's `(block, config section)` and the startup status lines |
+| `warmup(overrides)` | Optional. Loads models in the worker before the first click |
+| `run_in_process(overrides, stop_file)` | One run in this process (ZeroGPU). Returns its exit status, `-SIGTERM` once `stop_file` appears |
+| `gpu_seconds(overrides)` | GPU time a run asks ZeroGPU for |
+| `stage_seconds(cmd)` | The same for a stage. Needed only when `run_overrides` returns stages |
+| `STEPS` | The step table's `(block, config section)` pairs, in run order |
+| `PHASES` | `(line the run prints, status shown)` pairs for its startup |
 
-What the app reads from a run's output folder is listed in `genia_demo/ui/replay.py`
-(`KEEP`). It also reads `live_poses.json` and `@@progress` lines on the run's output
-(`genia_demo/ui/common.py`), and Stop for an in-process run is the stop file.
+### What the app reads from a run
+
+- `KEEP` in `genia_demo/ui/replay.py` lists the files the app reads from a run's output
+  folder: the step table's config, the 3D view's sources and the downloads.
+- `live_poses.json`, rewritten while the run places its objects, moves the previews in the
+  3D view.
+- `@@progress` lines in the run's output become progress bars (`genia_demo/ui/common.py`).
+- An in-process run stops when its stop file appears.
 
 ## Working on it
 
-Edit it in a method's checkout (`methods/genia/submodules/genia-demo`). The change is live in
-that method's `demo/app.py` right away. Commit and push it here, then commit the method's
-bumped gitlink. A method that should get the change too needs the same bump.
-
-`git submodule update` checks out the pinned commit with a detached HEAD. Before editing,
-`git -C submodules/genia-demo switch main`.
+Edit it in a method's checkout, at `submodules/genia-demo`. `git submodule update` leaves
+it on a detached HEAD, so run `git -C submodules/genia-demo switch main` first. A change is
+live in that method's `demo/app.py` straight away. Commit and push it here, then commit the
+method's bumped submodule. Every other method that should get the change needs the same
+bump.
 
 ## License
 
-CC BY-NC 4.0 (LICENSE), like GenIA.
+CC BY-NC 4.0 (`LICENSE`), like GenIA.

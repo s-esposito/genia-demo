@@ -3,14 +3,11 @@ Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0).
 
 Copyright (c) 2026 the authors.
 
-This covers the code authored by this project: core/ (except where a file states
-otherwise, e.g. core/inference.py, which derives from SAM 3D Objects), demo/
-(except the input data under demo/data/, where each scene's LICENSE.md applies),
-docs/ and the setup files at the repository root.
+This covers the code in this repository: genia_demo/ and the files at its root.
 
-It does NOT cover the third-party components under submodules/, nor any model weights
-downloaded at setup time. Each of those keeps its own licence, some of which impose
-further restrictions. See THIRD_PARTY_LICENSES.md before use.
+It does NOT cover what the app runs or loads but this repository does not contain: the
+method that hosts it, Gradio, SAM3, the 3DView bundle, or any model weights. Each of those
+keeps its own licence, some of which impose further restrictions.
 
 --------------------------------------------------------------------------------
 
