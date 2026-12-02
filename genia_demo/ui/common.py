@@ -28,24 +28,6 @@ def theme():
                           text_size=gr.themes.Size(**style.TEXT_SIZE)).set(**style.TOKENS)
 
 
-# Dark is the app's only mode (3DView's dark theme is the one it is styled after): Gradio 5
-# resolves the mode client-side, so the class it keys off is set on load, and the URL stamped
-# so a refresh comes back dark.
-_DARK_ONLY = """() => {
-  document.body.classList.add('dark');
-  const url = new URL(window.location);
-  if (url.searchParams.get('__theme') !== 'dark') {
-    url.searchParams.set('__theme', 'dark');
-    history.replaceState(null, '', url);
-  }
-}"""
-
-
-def startup_js() -> str:
-    """Everything the page does on load, as the one function ``gr.Blocks(js=…)`` takes."""
-    return _DARK_ONLY
-
-
 # The Stop button is red the hard way (Gradio aliases `button_cancel_*` to the secondary
 # style), and Gradio's streaming indicators are silenced: a run streams for minutes, and the
 # status line already says what is happening.

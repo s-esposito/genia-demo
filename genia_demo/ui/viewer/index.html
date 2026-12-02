@@ -22,8 +22,10 @@
       3DView's API too: `configure`, `removeItem`, `setItemVisible`, `setTransform`.
     -->
     <style>
+      /* The ground colour of 3DView's theme, which follows the app's (hostTheme below). */
       html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1d;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+      html.light, html.light body { background: #e8e8e9; }
       canvas { display: block; position: fixed; top: 0; left: 0; }
       /* Where the bundle writes loading progress and errors. */
       #status {
@@ -36,6 +38,9 @@
         font-size: 13px; line-height: 1.5; z-index: 100; pointer-events: none;
       }
       #status code { background: rgba(255,255,255,.1); padding: 1px 5px; border-radius: 4px; }
+      html.light #status { color: #1e2436; background: rgba(255, 255, 255, 0.8);
+        border-color: rgba(0, 0, 0, 0.12); }
+      html.light #status code { background: rgba(0,0,0,.07); }
     </style>
   </head>
   <body>
@@ -53,12 +58,26 @@
         // host checkbox's state at load (gv.UI_DEFAULT), `hostUi` messages its changes.
         const panels = (show) => (show ? ["scene", "display", "capture"] : ["scene", "capture"]);
 
+        // The app's light/dark mode, which 3DView's theme follows: Gradio marks dark mode
+        // with a `dark` class on the app page's <body> (this page is that page's iframe, same
+        // origin). Opened on its own, the browser's preference.
+        const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+        const hostBody = () => { try { return window.parent !== window && parent.document.body; }
+                                 catch (e) { return null; } };
+        const hostTheme = () => {
+          const body = hostBody();
+          return (body ? body.classList.contains("dark") : scheme.matches) ? "dark" : "light";
+        };
+        const applyTheme = (theme) => document.documentElement.classList.toggle("light", theme === "light");
+        applyTheme(hostTheme());
+
         // The bridge, read by the bundle at startup. Its configuration applies before the
         // first frame: no grid / axes / box (scaffolding in a results view), no editing
         // (the Python side decides what is loaded) and no physics. Events and replies need
         // no answer here; a capture downloads in the page by itself.
         window.__viewerHost = {
           config: {
+            theme: hostTheme(),
             show: { grid: false, axes: false, box: false },
             ui: { panels: panels(q.get("ui") !== "0") },
             interaction: { edit: false, physics: false },
@@ -70,6 +89,15 @@
             send({ type: "configure", ui: { panels: panels(!!e.data.show) } });
           }
         });
+        // The app's mode changes as the browser's does (Gradio follows it): follow along.
+        const followTheme = () => {
+          const theme = hostTheme();
+          applyTheme(theme);
+          send({ type: "configure", theme });
+        };
+        const body = hostBody();
+        if (body) new MutationObserver(followTheme).observe(body, { attributeFilter: ["class"] });
+        else scheme.addEventListener("change", followTheme);
 
         const manifest = q.get("manifest");
         if (!manifest) { fail("No `manifest` parameter — nothing to load."); return; }

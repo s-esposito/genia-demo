@@ -467,7 +467,7 @@ def write_manifest(run_dir: Path, done: bool = False, intermediate: bool = True)
 #: The frame around the 3D view: one of the page's panels (``style.py``, 3DView's glass) on the
 #: viewer's own ground colour, so the iframe edge does not show.
 _FRAME = ("border:1px solid var(--block-border-color);border-radius:12px;"
-          "box-shadow:var(--glass-shadow);background:#1b1b1d")
+          "box-shadow:var(--glass-shadow);background:var(--demo-viewport)")
 
 
 def viewer_html(run_dir: Path | None, height: int = 720, dev: bool = False) -> str:
@@ -489,11 +489,11 @@ def viewer_html(run_dir: Path | None, height: int = 720, dev: bool = False) -> s
                  '</code><br>Build it (<code>npm run build</code>) or set '
                  '<code>DEMO_VIEWER_DIST</code>.') if dev else ''
         return shell(
-            '<div style="color:#9aa0aa;font-size:13px;padding:16px;text-align:center">'
+            '<div style="color:var(--demo-subdued);font-size:13px;padding:16px;text-align:center">'
             f'3D view unavailable.{where}</div>')
 
     if run_dir is None:
-        return shell('<div style="color:#9aa0aa;font-size:13px">3D view appears once '
+        return shell('<div style="color:var(--demo-subdued);font-size:13px">3D view appears once '
                      'preprocessing has run.</div>')
 
     query = urllib.parse.urlencode({

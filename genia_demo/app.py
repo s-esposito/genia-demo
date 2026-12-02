@@ -1242,7 +1242,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                            outputs=run_outputs)
 
     first_mode = next(iter(modes))
-    with gr.Blocks(title=method.NAME, theme=gc.theme(), css=_CSS, js=gc.startup_js(),
+    with gr.Blocks(title=method.NAME, theme=gc.theme(), css=_CSS,
                    delete_cache=(CACHE_SECONDS, CACHE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE):

@@ -12,7 +12,9 @@ reconstruct them. The app:
   reconstruction;
 - replays recorded runs of the bundled examples in about 15 seconds, without a GPU;
 - keeps each visitor's uploads and runs in a session folder of their own, deleted when the
-  session ends.
+  session ends;
+- is light or dark as the browser is, and on a Space as the Hugging Face site is (Gradio's
+  `?__theme=`), with the 3D view following it: 3DView's light and dark themes.
 
 The app names no method. A method's repository includes it as a submodule and supplies its
 own side in its `demo/` folder.

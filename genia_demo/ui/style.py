@@ -2,36 +2,63 @@
 
 """The app's look: 3DView's, so the page and the 3D view embedded in it read as one surface.
 
-Every value here is taken from 3DView's own dark theme (``submodules/3DView/core/src/webview/
-ui/styles.ts``, the theme the embedded viewer opens in): its viewport and panel colours, its
-cyan accent, the frosted "liquid glass" rim of its panels (the ``--glass-*`` variables, copied
-verbatim), its pill toggles, its segmented control and its system font. Change them there
-first; this file follows.
+The page is light or dark as Gradio resolves it: the ``__theme`` URL parameter (which a
+Hugging Face Space sets to the site's own), else the browser's preference, followed as it
+changes. Each mode takes 3DView's theme of that name (``submodules/3DView/core/src/webview/
+ui/styles.ts``, ``body[data-viewer-theme=…]``), and the embedded 3D view follows the page
+(``viewer/index.html``): its viewport and panel colours, its accent, the frosted "liquid
+glass" rim of its panels (the ``--glass-*`` variables, copied verbatim), its pill toggles,
+its segmented control and its system font. Change them there first; this file follows.
 
 Two parts: ``TOKENS``, Gradio theme tokens (where Gradio itself resolves a component's colours,
-so they reach components this file never names), and ``CSS``, for what has no token (the
-panel rim, the header, the toggles, the nav). ``_dark`` keys because the app is dark-only.
+so they reach components this file never names), each given for both modes, and ``CSS``, for
+what has no token (the panel rim, the header, the toggles, the nav), which reads the palette as
+CSS variables (``--demo-*``) set per mode.
 """
 
-#: 3DView's dark theme (``body[data-viewer-theme="dark"]``).
-VIEWPORT = "#1b1b1d"            # --vscode-editor-background: the 3D view's ground
-PANEL = "rgba(36, 36, 39, 0.8)"  # --vscode-editorWidget-background #242427 at 80 %
-TEXT = "#e1e1e1"                # --vscode-foreground
-SUBDUED = "#9aa0aa"             # --vscode-descriptionForeground
-ACCENT = "#03d5ff"              # --vscode-focusBorder / --vscode-button-background
-ACCENT_HOVER = "#54e2ff"        # --vscode-button-hoverBackground
-ACCENT_TEXT = "#06283b"         # --vscode-button-foreground
-SECONDARY = "rgba(58, 61, 65, 0.7)"   # --vscode-button-secondaryBackground #3a3d41 at 70 %
-SECONDARY_HOVER = "#4a4e54"     # --vscode-button-secondaryHoverBackground
-INPUT = "rgba(255, 255, 255, 0.14)"   # --vscode-input-background
-HOVER = "rgba(255, 255, 255, 0.13)"   # --vscode-toolbar-hoverBackground
-RIM = "rgba(255, 255, 255, 0.55)"     # panel border: --vscode-widget-border at 55 %
-MENU = "#242427"                # --vscode-menu-background (opaque: it opens over content)
-MENU_BORDER = "rgba(255, 255, 255, 0.16)"
-MENU_SELECTION = "rgba(255, 255, 255, 0.09)"
-#: An inner surface on a panel (a nested block, a file list): 3DView's transform-field inset,
-#: the input colour at 45 %.
-SURFACE = "rgba(255, 255, 255, 0.063)"
+#: 3DView's two themes, by the role each colour plays here (its CSS variable in the comment).
+PALETTES = {
+    "light": dict(
+        viewport="#e8e8e9",                 # --vscode-editor-background: the 3D view's ground
+        panel="rgba(255, 255, 255, 0.8)",   # --vscode-editorWidget-background at 80 %
+        text="#1e2436",                     # --vscode-foreground
+        subdued="#5b6478",                  # --vscode-descriptionForeground
+        accent="#0052f5",                   # --vscode-focusBorder / --vscode-button-background
+        accent_hover="#1a64ff",             # --vscode-button-hoverBackground
+        accent_text="#ffffff",              # --vscode-button-foreground
+        accent_soft="rgba(0, 82, 245, 0.16)",
+        secondary="rgba(220, 221, 225, 0.7)",   # --vscode-button-secondaryBackground at 70 %
+        secondary_hover="#cdced3",          # --vscode-button-secondaryHoverBackground
+        input="#dcdde1",                    # --vscode-input-background
+        rim="rgba(154, 160, 173, 0.55)",    # panel border: --vscode-widget-border at 55 %
+        menu="#ffffff",                     # --vscode-menu-background (opaque: over content)
+        menu_border="#c7c9cf",              # --vscode-menu-border
+        menu_selection="#e7e8ec",           # --vscode-menu-selectionBackground
+        # An inner surface on a panel (a nested block, a file list): 3DView's transform-field
+        # inset, the input colour at 45 %.
+        surface="rgba(220, 221, 225, 0.45)",
+        reflex_light=".45", reflex_dark=".6",   # the glass rim's knobs
+    ),
+    "dark": dict(
+        viewport="#1b1b1d",
+        panel="rgba(36, 36, 39, 0.8)",      # #242427 at 80 %
+        text="#e1e1e1",
+        subdued="#9aa0aa",
+        accent="#03d5ff",
+        accent_hover="#54e2ff",
+        accent_text="#06283b",
+        accent_soft="rgba(3, 213, 255, 0.16)",
+        secondary="rgba(58, 61, 65, 0.7)",  # #3a3d41 at 70 %
+        secondary_hover="#4a4e54",
+        input="rgba(255, 255, 255, 0.14)",
+        rim="rgba(255, 255, 255, 0.55)",
+        menu="#242427",
+        menu_border="rgba(255, 255, 255, 0.16)",
+        menu_selection="rgba(255, 255, 255, 0.09)",
+        surface="rgba(255, 255, 255, 0.063)",
+        reflex_light=".5", reflex_dark="2",
+    ),
+}
 
 #: One text scale, after 3DView's compact one: 12 px labels and help text, 13 px body text,
 #: controls and buttons, 15 px titles. Every Gradio component sizes from these steps.
@@ -40,76 +67,122 @@ TEXT_SIZE = dict(xxs="11px", xs="11px", sm="12px", md="13px", lg="13px", xl="15p
 FONT = ("-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "Arial", "sans-serif")
 FONT_MONO = ("ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace")
 
-TOKENS = {
-    "body_background_fill_dark": VIEWPORT,
-    "background_fill_primary_dark": VIEWPORT,
-    "background_fill_secondary_dark": SURFACE,
-    "block_background_fill_dark": PANEL,
-    "panel_background_fill_dark": SURFACE,
-    "input_background_fill_dark": INPUT,
-    "block_border_width_dark": "1px",
-    "block_radius": "12px",
-    "border_color_primary_dark": MENU_BORDER,
-    "border_color_accent_dark": ACCENT,
-    "block_border_color_dark": RIM,
-    "input_border_color_dark": "transparent",
-    "input_border_color_focus_dark": ACCENT,
-    "input_radius": "6px",
-    "input_placeholder_color_dark": SUBDUED,
-    "body_text_color_dark": TEXT,
-    "body_text_color_subdued_dark": SUBDUED,
+#: Gradio tokens that take a palette colour, by the role they take.
+_PALETTE_TOKENS = {
+    "body_background_fill": "viewport",
+    "background_fill_primary": "viewport",
+    "background_fill_secondary": "surface",
+    "block_background_fill": "panel",
+    "panel_background_fill": "surface",
+    "input_background_fill": "input",
+    "border_color_primary": "menu_border",
+    "border_color_accent": "accent",
+    "block_border_color": "rim",
+    "input_border_color_focus": "accent",
+    "input_placeholder_color": "subdued",
+    "body_text_color": "text",
+    "body_text_color_subdued": "subdued",
     # A 3DView panel colour, so a label floating over an image stays readable.
-    "block_label_background_fill_dark": PANEL,
-    "block_label_border_width_dark": "0px",
-    "block_label_text_color_dark": SUBDUED,
-    "block_title_text_color_dark": TEXT,
-    "block_info_text_color_dark": SUBDUED,
-    "color_accent": ACCENT,
-    "color_accent_soft_dark": "rgba(3, 213, 255, 0.16)",
+    "block_label_background_fill": "panel",
+    "block_label_text_color": "subdued",
+    "block_title_text_color": "text",
+    "block_info_text_color": "subdued",
+    "color_accent_soft": "accent_soft",
+    "button_primary_background_fill": "accent",
+    "button_primary_background_fill_hover": "accent_hover",
+    "button_primary_text_color": "accent_text",
+    "button_secondary_background_fill": "secondary",
+    "button_secondary_background_fill_hover": "secondary_hover",
+    "button_secondary_text_color": "text",
+    "checkbox_background_color": "input",
+    "checkbox_background_color_hover": "input",
+    "checkbox_background_color_focus": "input",
+    "checkbox_background_color_selected": "accent",
+    "checkbox_border_color_focus": "accent",
+    "checkbox_border_color_selected": "accent",
+    "slider_color": "accent",
+    "stat_background_fill": "accent",
+    "code_background_fill": "surface",
+    "table_odd_background_fill": "surface",
+    "table_border_color": "menu_border",
+    "link_text_color": "accent",
+    "link_text_color_hover": "accent_hover",
+    "link_text_color_active": "accent_hover",
+    "link_text_color_visited": "accent",
+}
+#: Gradio tokens with one value in both modes.
+_FIXED_TOKENS = {
+    "block_border_width": "1px",
+    "input_border_color": "transparent",
+    "block_label_border_width": "0px",
+    "button_primary_border_color": "transparent",
+    "button_primary_border_color_hover": "transparent",
+    "button_secondary_border_color": "transparent",
+    "button_secondary_border_color_hover": "transparent",
+    "button_cancel_border_color_hover": "transparent",
+    "checkbox_border_color": "transparent",
+    "checkbox_border_color_hover": "transparent",
+    "checkbox_label_background_fill": "transparent",
+    "checkbox_label_background_fill_hover": "transparent",
+    "checkbox_label_background_fill_selected": "transparent",
+    "checkbox_label_border_color": "transparent",
+    "table_even_background_fill": "transparent",
+}
+
+TOKENS = {
+    "block_radius": "12px",
+    "input_radius": "6px",
     "button_large_radius": "6px",
     "button_large_text_weight": "500",
     "button_small_text_weight": "500",
     "button_small_radius": "6px",
-    "button_primary_background_fill_dark": ACCENT,
-    "button_primary_background_fill_hover_dark": ACCENT_HOVER,
-    "button_primary_text_color_dark": ACCENT_TEXT,
-    "button_primary_border_color_dark": "transparent",
-    "button_primary_border_color_hover_dark": "transparent",
-    "button_secondary_background_fill_dark": SECONDARY,
-    "button_secondary_background_fill_hover_dark": SECONDARY_HOVER,
-    "button_secondary_text_color_dark": TEXT,
-    "button_secondary_border_color_dark": "transparent",
-    "button_secondary_border_color_hover_dark": "transparent",
-    "button_cancel_border_color_hover_dark": "transparent",
-    "checkbox_background_color_dark": INPUT,
-    "checkbox_background_color_hover_dark": INPUT,
-    "checkbox_background_color_focus_dark": INPUT,
-    "checkbox_background_color_selected_dark": ACCENT,
-    "checkbox_border_color_dark": "transparent",
-    "checkbox_border_color_hover_dark": "transparent",
-    "checkbox_border_color_focus_dark": ACCENT,
-    "checkbox_border_color_selected_dark": ACCENT,
-    "checkbox_label_background_fill_dark": "transparent",
-    "checkbox_label_background_fill_hover_dark": "transparent",
-    "checkbox_label_background_fill_selected_dark": "transparent",
-    "checkbox_label_border_color_dark": "transparent",
-    "slider_color_dark": ACCENT,
-    "stat_background_fill_dark": ACCENT,
-    "code_background_fill_dark": SURFACE,
-    "table_even_background_fill_dark": "transparent",
-    "table_odd_background_fill_dark": SURFACE,
-    "table_border_color_dark": MENU_BORDER,
-    "link_text_color_dark": ACCENT,
-    "link_text_color_hover_dark": ACCENT_HOVER,
-    "link_text_color_active_dark": ACCENT_HOVER,
-    "link_text_color_visited_dark": ACCENT,
+    "color_accent": PALETTES["light"]["accent"],   # no dark token: CSS sets the dark one
+    **{name: PALETTES["light"][role] for name, role in _PALETTE_TOKENS.items()},
+    **{f"{name}_dark": PALETTES["dark"][role] for name, role in _PALETTE_TOKENS.items()},
+    **_FIXED_TOKENS,
+    **{f"{name}_dark": value for name, value in _FIXED_TOKENS.items()},
 }
 
+
+def _variables(mode: str) -> str:
+    """``mode``'s palette as the CSS variables ``CSS`` reads (``--demo-<role>``)."""
+    palette = PALETTES[mode]
+    return "".join(f"--demo-{role.replace('_', '-')}: {value}; "
+                   for role, value in palette.items() if not role.startswith("reflex_"))
+
+
 CSS = """
-.dark {
-  /* 3DView's glass rim, verbatim (styles.ts :root, with the dark theme's reflex knobs). */
+/* The palette, per mode (PALETTES), and 3DView's glass rim, verbatim (styles.ts :root,
+   with each theme's reflex knobs). The rim is declared in both rules, so each mode's
+   shadows are computed with its own knobs. Gradio marks dark mode on <body>; the dark rule
+   matches <html> too, whose scrollbar reads the palette. */
+:root {
+  $LIGHT_VARS
   --glass-rim-light: #fff; --glass-rim-dark: #000;
-  --glass-reflex-light: .5; --glass-reflex-dark: 2;
+  --glass-reflex-light: $LIGHT_REFLEX_LIGHT; --glass-reflex-dark: $LIGHT_REFLEX_DARK;
+  --glass-shadow:
+    inset 0 0 0 1px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*10%),transparent),
+    inset 1.8px 3px 0 -2px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*90%),transparent),
+    inset -2px -2px 0 -2px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*80%),transparent),
+    inset -3px -8px 1px -6px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*60%),transparent),
+    inset -0.3px -1px 4px 0 color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*12%),transparent),
+    inset -1.5px 2.5px 0 -2px color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*20%),transparent),
+    inset 0 3px 4px -2px color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*20%),transparent),
+    inset 2px -6.5px 1px -4px color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*10%),transparent),
+    0 1px 5px 0 color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*18%),transparent),
+    0 8px 22px 0 color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*26%),transparent);
+  --glass-shadow-sm:
+    inset 0 0 0 1px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*14%),transparent),
+    inset 1px 1.5px 0 -1px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*85%),transparent),
+    inset -1px -1.5px 0 -1px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*55%),transparent),
+    inset 0 2px 3px -2px color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*22%),transparent),
+    0 1px 2px 0 color-mix(in srgb,var(--glass-rim-dark) calc(var(--glass-reflex-dark)*14%),transparent);
+}
+.dark, :root:has(> body.dark) {
+  $DARK_VARS
+  --color-accent: $DARK_ACCENT;
+  --glass-rim-light: #fff; --glass-rim-dark: #000;
+  --glass-reflex-light: $DARK_REFLEX_LIGHT; --glass-reflex-dark: $DARK_REFLEX_DARK;
   --glass-shadow:
     inset 0 0 0 1px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*10%),transparent),
     inset 1.8px 3px 0 -2px color-mix(in srgb,var(--glass-rim-light) calc(var(--glass-reflex-light)*90%),transparent),
@@ -223,7 +296,7 @@ CSS = """
    the accent colour. */
 .gradio-container .app-header .app-header-nav {
   margin-left: auto; display: flex; gap: 0; flex-wrap: nowrap; padding: 3px;
-  border-radius: 99em; background: rgba(255, 255, 255, .077); box-shadow: var(--glass-shadow-sm);
+  border-radius: 99em; background: color-mix(in srgb, $INPUT 55%, transparent); box-shadow: var(--glass-shadow-sm);
 }
 .gradio-container .app-header-nav button {
   white-space: nowrap; border-radius: 99em; padding: 5px 16px; box-shadow: none;
@@ -232,19 +305,23 @@ CSS = """
 .gradio-container .app-header-nav button:hover { color: $ACCENT; background: transparent;
   transform: none; box-shadow: none; }
 .gradio-container .app-header-nav button.primary {
-  background: rgba(225, 225, 225, .16); color: $ACCENT; box-shadow: var(--glass-shadow-sm);
+  background: color-mix(in srgb, $TEXT 16%, transparent); color: $ACCENT;
+  box-shadow: var(--glass-shadow-sm);
 }
 
 /* Scrollbars as 3DView's: a thin pill toned with the text colour, on no track. */
-html { scrollbar-width: thin; scrollbar-color: rgba(225, 225, 225, .22) transparent; }
+html { scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, $TEXT 22%, transparent) transparent; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-::-webkit-scrollbar-thumb { border: 2px solid transparent; background: rgba(225, 225, 225, .22);
+::-webkit-scrollbar-thumb { border: 2px solid transparent;
+  background: color-mix(in srgb, $TEXT 22%, transparent);
   background-clip: content-box; border-radius: 99em; }
-::-webkit-scrollbar-thumb:hover { background: rgba(225, 225, 225, .38); background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, $TEXT 38%, transparent);
+  background-clip: content-box; }
 
-/* Gradio's footer: "Use via API" is not for visitors, and its Settings would switch the page
-   to a light mode this design does not have. */
+/* Gradio's footer: "Use via API" and its Settings are not for visitors (the mode follows the
+   browser, or the Space's site). */
 footer { display: none !important; }
 
 .app-credits, .app-credits p { font-size: 11px; color: $SUBDUED; text-align: center;
@@ -252,6 +329,10 @@ footer { display: none !important; }
 .app-credits a { color: $SUBDUED; text-decoration: underline; text-underline-offset: 2px; }
 .app-credits a:hover { color: $TEXT; }
 """
-for _name in ("PANEL", "TEXT", "SUBDUED", "ACCENT", "INPUT", "RIM", "MENU_BORDER",
-              "MENU_SELECTION", "MENU", "SURFACE"):
-    CSS = CSS.replace(f"${_name}", globals()[_name])
+CSS = (CSS.replace("$LIGHT_VARS", _variables("light")).replace("$DARK_VARS", _variables("dark"))
+       .replace("$DARK_ACCENT", PALETTES["dark"]["accent"]))
+for _mode in PALETTES:
+    for _knob in ("reflex_light", "reflex_dark"):
+        CSS = CSS.replace(f"${_mode.upper()}_{_knob.upper()}", PALETTES[_mode][_knob])
+for _role in sorted(PALETTES["dark"], key=len, reverse=True):   # MENU_BORDER before MENU
+    CSS = CSS.replace(f"${_role.upper()}", f"var(--demo-{_role.replace('_', '-')})")
