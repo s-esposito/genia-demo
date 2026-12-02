@@ -31,8 +31,13 @@ import sys
 import threading
 from pathlib import Path
 
-#: ``demo/``: where ``method.py`` is, the module the child warms up through.
-DEMO = Path(__file__).resolve().parents[1]
+
+def _method_dir() -> Path:
+    """The host method's ``demo/``: where the ``method`` module the app imported is, which the
+    child puts on its import path to warm up through."""
+    import method
+
+    return Path(method.__file__).resolve().parent
 
 # Framing, each printed by the child on its own line and never shown to a visitor.
 READY = "__DEMO_WORKER_READY__"     # warm-up done: what follows belongs to a run
@@ -43,7 +48,7 @@ RUN_END = "__DEMO_RUN_END__"        # a run ended; its exit code follows on the 
 # Child side
 # ======================================================================
 
-def _serve(entry: str) -> None:
+def _serve(entry: str, method_dir: str) -> None:
     """Serve requests from stdin, one JSON object per line.
 
     ``{"warmup": [overrides]}`` calls ``method.warmup(overrides)`` (a method without one
@@ -55,7 +60,7 @@ def _serve(entry: str) -> None:
     import runpy
     import traceback
 
-    sys.path.insert(0, str(DEMO))
+    sys.path.insert(0, method_dir)
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -139,7 +144,8 @@ class Worker:
             return
         # Its own session, so ``stop`` reaches everything the run started.
         self._proc = subprocess.Popen(
-            [self.python, "-u", str(Path(__file__).resolve()), self.entry], cwd=self.cwd,
+            [self.python, "-u", str(Path(__file__).resolve()), self.entry, str(_method_dir())],
+            cwd=self.cwd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             env={**self.env, "PYTHONUNBUFFERED": "1"}, start_new_session=True)
         self._reader, self._ready = Reader(self._proc.stdout), False
@@ -290,4 +296,4 @@ def _rc_of(tail: str) -> int:
 
 
 if __name__ == "__main__":
-    _serve(sys.argv[1])
+    _serve(sys.argv[1], sys.argv[2])

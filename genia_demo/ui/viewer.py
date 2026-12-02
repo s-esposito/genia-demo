@@ -71,11 +71,14 @@ VIEWER_PAGE = Path(__file__).resolve().parent / "viewer" / "index.html"
 
 
 def _viewer_dist() -> Path:
-    """Where the prebuilt 3DView bundle is: BUILT in the ``submodules/3DView`` checkout
-    by ``install.sh`` (4.5 MB of JS is not worth committing), or ``DEMO_VIEWER_DIST``."""
+    """Where the prebuilt 3DView bundle is: BUILT in the host method's ``submodules/3DView``
+    checkout (``method.ROOT``) by its ``install.sh`` (4.5 MB of JS is not worth committing),
+    or ``DEMO_VIEWER_DIST``."""
     if override := os.environ.get("DEMO_VIEWER_DIST"):
         return Path(override)
-    return VIEWER_PAGE.parents[3] / "submodules" / "3DView" / "demo" / "dist"
+    import method
+
+    return method.ROOT / "submodules" / "3DView" / "demo" / "dist"
 
 
 VIEWER_DIST = _viewer_dist()

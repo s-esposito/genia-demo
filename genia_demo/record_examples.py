@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
-"""Record the bundled example scenes, for the demo app to replay (``demo/ui/replay.py``).
+"""Record the bundled example scenes, for the demo app to replay (``genia_demo/ui/replay.py``).
 
     python demo/record_examples.py                       # every bundled scene of every mode
-    python demo/record_examples.py --mode image --scene lab_duo
+    python demo/record_examples.py --mode image --scene <scene>
     python demo/record_examples.py --work-dir DIR --force
     python demo/record_examples.py --trim                # older recordings down to replay.KEEP
 
@@ -20,9 +20,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-import app
-import method
-from ui import replay
+import method   # the host method's demo/method.py, on the import path
+from genia_demo import app
+from genia_demo.ui import replay
 
 
 def main():
