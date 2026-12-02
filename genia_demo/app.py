@@ -27,8 +27,10 @@ default.
 
 What a visitor makes stays theirs and temporary: their uploads, SAM3's masks and their runs
 (examples included) go into a folder of their session (``<work-dir>/sessions/<session>``),
-listed only to them, and deleted when the session ends (the tab closes) or the app restarts;
-Gradio's own copies of uploaded and served files are deleted after ``CACHE_SECONDS``.
+listed only to them, and deleted when the session ends (the tab closes), after
+``CACHE_SECONDS`` untouched, or when the app restarts; Gradio's own copies of uploaded and
+served files are deleted after ``CACHE_SECONDS``. Nothing a visitor makes is recorded or kept:
+the recordings are of the bundled examples only, made offline (``record_examples.py``).
 
 The layout and the 3D view (3DView, the host's ``submodules/3DView``, built by its
 ``install.sh``) follow the GenerativeReconstruction framework's demo app; the look is 3DView's
@@ -623,10 +625,13 @@ _WAITING = "â³ Waiting for the GPU (a run or another segmentation is using it)â
 #: A session hash as Gradio makes them (it comes from the browser: checked before it names a
 #: folder).
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
-#: Gradio's copies of uploaded and served files older than this are deleted (checked as often).
+#: Gradio's copies of uploaded and served files older than this are deleted, and so is a
+#: session folder untouched this long (both checked four times as often).
 CACHE_SECONDS = 3600
 #: A session's folder is deleted again this long after it ended, after its run has stopped.
 FORGET_AGAIN_SECONDS = 30
+#: On ZeroGPU, a live run that asks for more GPU time than this is announced as a long one.
+LONG_RUN_SECONDS = 360
 
 
 def _with_session(fn, mode):
@@ -680,6 +685,20 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     replay_root = work_dir / "replays"   # demo/record_examples.py writes them
     session_root = work_dir / "sessions"
     shutil.rmtree(session_root, ignore_errors=True)   # what a previous process left behind
+
+    def sweep():
+        """Delete every session folder untouched for ``CACHE_SECONDS`` that runs nothing: one
+        whose tab closed without the app hearing of it would otherwise stay until a restart."""
+        while True:
+            time.sleep(CACHE_SECONDS / 4)
+            busy = set(running) | {session for session, _ in replaying}
+            for folder in session_root.glob("*"):
+                touched = max((f.stat().st_mtime for f in folder.rglob("*")),
+                              default=folder.stat().st_mtime)
+                if folder.name not in busy and time.time() - touched > CACHE_SECONDS:
+                    shutil.rmtree(folder, ignore_errors=True)
+
+    threading.Thread(target=sweep, daemon=True).start()
 
     def session_dir(session) -> Path:
         """The folder of one visitor's session: their uploads, masks and runs. The session
@@ -922,6 +941,13 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                      *shlex.split(extra or "")])
             except ValueError as exc:
                 raise gr.Error(str(exc))
+            if in_process:   # a long ZeroGPU run, said before it takes the visitor's GPU time
+                seconds = method.gpu_seconds(overrides) + (method.stage_seconds(stage) if stage
+                                                           else 0)
+                if seconds > LONG_RUN_SECONDS:
+                    gr.Warning(f"A long run: up to ~{round(seconds / 60)} min of GPU time. "
+                               "ZeroGPU limits each visitor's daily GPU time, so it may refuse "
+                               "the run; signing in to Hugging Face gives more.", duration=20)
             # The staging command first (ActionMesh's fit of a dynamic scene), on its own: below
             # ROOMY_GPU_GIB it would not fit beside the warm worker, which the run starts again.
             stage = stage and runner.new_stage(stage)
@@ -1243,7 +1269,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
     first_mode = next(iter(modes))
     with gr.Blocks(title=method.NAME, theme=gc.theme(), css=_CSS,
-                   delete_cache=(CACHE_SECONDS, CACHE_SECONDS)) as demo:
+                   delete_cache=(CACHE_SECONDS // 4, CACHE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE):
             buttons = [gr.Button(label, size="sm",

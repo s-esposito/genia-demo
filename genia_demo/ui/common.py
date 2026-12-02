@@ -58,8 +58,12 @@ def header(title: str):
 
 
 def credits():
-    """The footer: the 3D view, and the look the page takes from it, are 3DView's."""
-    return gr.HTML('<div class="app-credits">3D view and look: <a href="https://github.com/'
+    """The footer: what happens to a visitor's data, and the 3D view's credit (the look the
+    page takes from it is 3DView's too)."""
+    return gr.HTML('<div class="app-credits">Your uploads and results are yours alone and '
+                   'temporary: deleted when you close the page, or at the latest ~75 min after '
+                   'your last use, and never recorded.<br>3D view and look: '
+                   '<a href="https://github.com/'
                    's-esposito/3DView" target="_blank" rel="noopener noreferrer">3DView</a></div>',
                    padding=False)
 
