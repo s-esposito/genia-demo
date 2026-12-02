@@ -230,11 +230,6 @@ class Replay:
         self.returncode: int | None = None
         self._stop = threading.Event()
 
-    @property
-    def live_seconds(self) -> float:
-        """How long the recorded run took."""
-        return self.timeline["seconds"]
-
     def stop(self) -> None:
         self._stop.set()
 

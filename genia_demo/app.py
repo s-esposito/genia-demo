@@ -996,8 +996,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 raise gr.Error(f"Could not fetch the recorded run{why}: untick "
                                "**Play recorded runs** to reconstruct it live.")
         playback = replaying[(session, mode)] = replay_mod.Replay(root)
-        note = (f"▶ A recorded run of this example (it took {gc.mmss(playback.live_seconds)} "
-                "live) · untick **Play recorded runs** to reconstruct it again")
+        note = ("▶ A recorded run of this example · untick **Play recorded runs** to "
+                "reconstruct it again")
         try:
             yield from stream(new_run_dir(session, scene_dir, "replay_"),
                               playback.run, lambda: playback.returncode, abandon=playback.stop,
