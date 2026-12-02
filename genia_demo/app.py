@@ -337,7 +337,8 @@ def _pt_draw(base, entries, view: int = 0):
     for e in entries or []:
         if e["view"] != view:
             continue
-        for (rx, ry), label in zip(e["points"], e["labels"] or [None]):
+        labels = e["labels"] or [None] * len(e["points"])   # a removal's point has none
+        for (rx, ry), label in zip(e["points"], labels, strict=True):
             x, y = rx * im.width, ry * im.height
             if e.get("remove"):
                 for dx in (-r, r):
@@ -418,7 +419,7 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
             continue
         if target := at(o["view"], o["points"][0]):
             edits += [(o["view"], point, label, target)
-                      for point, label in zip(o["points"], o["labels"])]
+                      for point, label in zip(o["points"], o["labels"], strict=True)]
         elif 1 in o["labels"]:
             new.append(o)
     if new:
@@ -487,9 +488,9 @@ class Segmenter:
         try:
             self.conn.send((frames_dir, n_frames, shape, names, entries))
             status, out = self.conn.recv()
-        except (EOFError, OSError):   # the worker died, e.g. out of memory
+        except (EOFError, OSError) as exc:   # the worker died, e.g. out of memory
             self.release()
-            raise gr.Error("SAM3 stopped unexpectedly; see the server log.")
+            raise gr.Error("SAM3 stopped unexpectedly; see the server log.") from exc
         if status == "error":
             raise gr.Error(f"SAM3 failed: {out}")
         return out
@@ -546,7 +547,7 @@ class InProcessSegmenter:
         try:
             return _segment_on_gpu(frames_dir, n_frames, shape, names, entries)
         except Exception as exc:   # noqa: BLE001 — said in the app, as the worker's are
-            raise gr.Error(f"SAM3 failed: {type(exc).__name__}: {exc}")
+            raise gr.Error(f"SAM3 failed: {type(exc).__name__}: {exc}") from exc
 
     def release(self):
         pass   # kept loaded: ZeroGPU's GPU has room for it beside the method's models
@@ -565,7 +566,7 @@ def stage(root, setting, scene, views, masks, classes):
     else:
         for sub in ("rgbs", "segmentations"):
             (scene_dir / sub).mkdir(parents=True, exist_ok=True)
-        for i, (view, mask) in enumerate(zip(views, masks)):
+        for i, (view, mask) in enumerate(zip(views, masks, strict=True)):
             Image.fromarray(view).save(scene_dir / "rgbs" / f"{i:05d}.png")
             save_mask(mask, scene_dir / "segmentations" / f"{i:05d}.png")
         classes_path = scene_dir / "segmentations" / "classes.json"
@@ -851,7 +852,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         finally:
             seg_lock.release()
         found = bool(masks) and any(m.any() for m in masks)
-        shown = [_live_overlay(f, m) for f, m in zip(frames, masks)] if found else list(frames)
+        shown = ([_live_overlay(f, m) for f, m in zip(frames, masks, strict=True)] if found
+                 else list(frames))
         note = (f"❌ {error}" if error else _legend(masks, index) if found
                 else f"Nothing found for “{html.escape(', '.join(names))}”." if names
                 else "Nothing found at the clicks.")
@@ -917,7 +919,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         ticked, picked = controls[:len(options)], controls[len(options):]
         menus = [names for _, _, names in method.choices(mode)]
         default = not any(ticked) and all(pick == next(iter(names))
-                                          for pick, names in zip(picked, menus))
+                                          for pick, names in zip(picked, menus, strict=True))
         if play and default and recorded(mode, scene_dir):
             yield from replay(mode, scene_dir, session, intermediate)
             return
@@ -936,15 +938,16 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 overrides, stage = method.run_overrides(
                     mode, scene_dir.parents[1], scene_dir.name,
                     {"auto": auto_low_vram, "on": True, "off": False}[low_vram],
-                    [*(arg for on, (_, _, yes, no) in zip(ticked, options)
+                    [*(arg for on, (_, _, yes, no) in zip(ticked, options, strict=True)
                        for arg in (yes if on else no)),
-                     *(arg for pick, names in zip(picked, menus) for arg in names[pick]),
+                     *(arg for pick, names in zip(picked, menus, strict=True)
+                       for arg in names[pick]),
                      *method.RUN_ARGS, *runner.warm, f"output.output_dir={run_dir}",
                      # no previews to show: none written either (they cost run time)
                      *([] if intermediate else ["output.save_previews=false"]),
                      *shlex.split(extra or "")])
             except ValueError as exc:
-                raise gr.Error(str(exc))
+                raise gr.Error(str(exc)) from exc
             if in_process:   # a long ZeroGPU run, said before it takes the visitor's GPU time
                 seconds = method.gpu_seconds(overrides) + (method.stage_seconds(stage) if stage
                                                            else 0)
@@ -1289,7 +1292,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     + [gr.update(variant="primary" if m == target else "secondary")
                        for m in modes])
 
-        for mode, button in zip(modes, buttons):
+        for mode, button in zip(modes, buttons, strict=True):
             button.click(functools.partial(switch, mode), outputs=panels + buttons, queue=False)
         for _, w in built:
             gc.wire_run(**w, halt=halt, lock=buttons)
