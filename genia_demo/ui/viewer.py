@@ -2,9 +2,6 @@
 
 """3D viewer for a run's COLMAP reconstruction, 3DGS splats and tracks.
 
-A copy of the GenerativeReconstruction framework's ``gradio/_gradio_viewer.py`` (the demo
-app there looks and works the same way); only where the bundle is found differs.
-
 Renders the 3DView (``submodules/3DView``) Three.js bundle in an ``<iframe>``: a colored
 point cloud with clickable camera frustums, 3D Gaussian Splatting PLYs (including
 the compressed PlayCanvas/SuperSplat flavour the pipeline writes), and ``.npz``

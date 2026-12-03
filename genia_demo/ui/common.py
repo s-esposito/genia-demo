@@ -2,11 +2,9 @@
 
 """The demo app's look and its run chrome: theme, header, credits, Run/Stop, status lines.
 
-Taken from the GenerativeReconstruction framework's ``gradio/_gradio_common.py``, whose demo
-app this one is laid out like (the look is ``style.py``'s, after 3DView). The status line and
-the step table read the run itself (its log banners, its ``config.yaml``) instead of the
-framework's launchers. Nothing here names a method: the startup markers and the block list
-come from ``demo/method.py``.
+The look is ``style.py``'s, after 3DView. The status line and the step table read the run
+itself (its log banners, its ``config.yaml``). Nothing here names a method: the startup
+markers and the block list come from ``demo/method.py``.
 """
 import contextlib
 import functools

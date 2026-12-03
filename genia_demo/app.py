@@ -32,9 +32,8 @@ listed only to them, and deleted when the session ends (the tab closes), after
 served files are deleted after ``CACHE_SECONDS``. Nothing a visitor makes is recorded or kept:
 the recordings are of the bundled examples only, made offline (``record_examples.py``).
 
-The layout and the 3D view (3DView, the host's ``submodules/3DView``, built by its
-``install.sh``) follow the GenerativeReconstruction framework's demo app; the look is 3DView's
-own (``ui/style.py``).
+The 3D view is 3DView (the host's ``submodules/3DView``, built by its ``install.sh``), and
+the look is 3DView's own (``ui/style.py``).
 
 SAM3 runs in a child process, started on the first segmentation. On a GPU under
 ``ROOMY_GPU_GIB`` it is ended before each reconstruction (the two would not fit a 24 GB GPU

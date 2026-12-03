@@ -14,9 +14,7 @@ It is a separate process, not a thread of the app, so Stop still works (a proces
 takes a signal; a CUDA kernel in a thread cannot be interrupted), an out-of-memory kills
 the worker and not the app, and the run's output is a real pipe.
 
-Adapted from the GenerativeReconstruction framework's demo (``gradio/_gradio_worker.py``),
-whose protocol it keeps, plus the warm-up request. The child side is ``_serve``, reached
-by running this file; the parent side is ``Worker``.
+The child side is ``_serve``, reached by running this file; the parent side is ``Worker``.
 """
 from __future__ import annotations
 
