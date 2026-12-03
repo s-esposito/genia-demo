@@ -48,10 +48,9 @@ Each source is keyed by an id the viewer page posts exactly once
 rather than replacing it; only the previews (voxel grid, object splats) leave the list,
 when newer ones replace them.
 
-Dynamic runs get one COLMAP model per temporal frame (``sparse/{frame:03d}``); we
-surface the first and last so the two ends of the motion can be compared, plus a
-3D-track ``.npz`` when one was exported. Their SPLATS take the opposite treatment —
-every frame, as one temporal item the viewer can play (see :func:`_splat_sources`).
+Dynamic runs get one COLMAP model per temporal frame (``sparse/{frame:03d}``), shown
+as one temporal item the viewer can play ("frames"), like their splats (see
+:func:`_splat_sources`), plus a 3D-track ``.npz`` when one was exported.
 
 Nothing here depends on Gradio internals beyond the file-serving URL shape, and
 nothing depends on the pipeline being importable.
@@ -61,6 +60,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import urllib.parse
 from pathlib import Path
 
@@ -200,18 +200,6 @@ def _sparse_models(colmap_dir: Path) -> list[Path]:
     return sorted(d for d in sparse.iterdir() if (d / "cameras.bin").is_file())
 
 
-def _first_and_last(paths: list[Path]) -> list[Path]:
-    """Both ends of a per-frame sequence, or the single static entry unchanged.
-
-    Only the two ends: one frustum set — or one whole reconstruction — per frame
-    over a 16-frame clip buries the geometry, and the ends are what shows how far
-    the scene moved. What fills the gap is the motion drawn some other way: the 3D
-    tracks as polylines (:func:`_tracks`), and the splats as a temporal item that
-    plays (:func:`_splat_sources`) — which is why THOSE are not reduced to two.
-    """
-    return paths if len(paths) <= 1 else [paths[0], paths[-1]]
-
-
 def _frame_label(path: Path) -> str:
     """``frame 007`` from a ``007`` model dir or an ``007.compressed.ply`` file."""
     return f"frame {path.name.split('.')[0]}"
@@ -234,6 +222,12 @@ def _plys(d: Path, pat: str) -> list[Path]:
 
 
 def _temporal_source(paths: list[Path], label: str) -> dict:
+    """:func:`_temporal_group` of one asset per frame."""
+    return _temporal_group([_asset_source(p, f"{label} {_frame_label(p)}") for p in paths],
+                           label)
+
+
+def _temporal_group(members: list[dict], label: str) -> dict:
     """An ``addGroup`` carrying a per-frame sequence as ONE scrubbable item.
 
     ``grouping="temporal"`` answers the viewer's grouping modal in advance. It asks
@@ -242,15 +236,16 @@ def _temporal_source(paths: list[Path], label: str) -> dict:
     a dialog in front of content the visitor never assembled is just an obstacle.
     Hosts that omit the field still get asked, so this changes nobody else.
 
-    Members are ordinary ``addAsset`` messages — a group member takes the same path
-    it would alone — so each keeps a unique id and the timeline orders them by label.
+    Members are ordinary ``addAsset`` or ``loadColmap`` messages — a group member takes
+    the same path it would alone — so each keeps a unique id and the timeline orders them
+    by label.
     """
     return {
         "type": "addGroup",
         "id": f"group-{label}",
         "label": label,
         "grouping": "temporal",
-        "members": [_asset_source(p, f"{label} {_frame_label(p)}") for p in paths],
+        "members": members,
     }
 
 
@@ -263,9 +258,7 @@ def _splat_sources(gaussians: Path, complete: bool) -> list[dict]:
     warps ONE canonical Gaussian per frame (means and quats move; count, scales,
     opacities and SH do not), so the frames share a packed layout and the viewer
     can scrub them by writing into one mesh's buffer instead of re-sorting per
-    frame — a video rather than a slideshow. That is also why this does NOT take
-    ``_first_and_last`` the way ``_cameras`` does: N frustum sets pile up in one
-    frame, but N splat frames are the item.
+    frame — a video rather than a slideshow.
 
     A static run has the flat file and is unaffected. ``background`` already spans
     every camera in one file, so it only ever takes the flat path.
@@ -363,12 +356,46 @@ def _tracks(final_dir: Path) -> list[tuple[Path, str]]:
     return [(p, "3D tracks")] if p.is_file() else []
 
 
+def _colmap_image_names(images_bin: Path) -> set[str]:
+    """The image names a COLMAP ``images.bin`` lists."""
+    names = set()
+    with open(images_bin, "rb") as fh:
+        for _ in range(struct.unpack("<Q", fh.read(8))[0]):
+            fh.read(4 + 8 * 7 + 4)   # image id, qvec, tvec, camera id
+            name = b""
+            while (c := fh.read(1)) not in (b"\0", b""):
+                name += c
+            names.add(name.decode())
+            fh.read(24 * struct.unpack("<Q", fh.read(8))[0])   # its 2D points
+    return names
+
+
+def _all_written(colmap_dir: Path, models: list[Path]) -> bool:
+    """Whether the export is whole: it copies every image first, then writes the models
+    one by one, so each image must be listed by a model, whose points must all be there."""
+    try:
+        listed = set().union(*(_colmap_image_names(m / "images.bin") for m in models))
+        for m in models:
+            with open(m / "points3D.bin", "rb") as fh:
+                points = struct.unpack("<Q", fh.read(8))[0]
+            if (m / "points3D.bin").stat().st_size < 8 + 51 * points:   # 51 B a point
+                return False
+    except (OSError, struct.error):
+        return False
+    return {f.name for f in (colmap_dir / "images").glob("*")} <= listed
+
+
 def _cameras(colmap_dir: Path) -> list[dict]:
-    """``loadColmap`` messages for a colmap dir's per-frame models."""
-    models = _first_and_last(_sparse_models(colmap_dir))
-    single = len(models) == 1
-    return [_colmap_source(colmap_dir, m, "cameras" if single else _frame_label(m))
-            for m in models]
+    """The cameras + depth cloud of a colmap dir: its ``loadColmap`` model, or a clip's
+    per-frame models as ONE temporal item. Nothing until the export is whole: the page
+    posts each item once."""
+    models = _sparse_models(colmap_dir)
+    if not models or not _all_written(colmap_dir, models):
+        return []
+    if len(models) == 1:
+        return [_colmap_source(colmap_dir, models[0], "cameras")]
+    return [_temporal_group([_colmap_source(colmap_dir, m, _frame_label(m)) for m in models],
+                            "frames")]
 
 
 def _sources_for(run_dir: Path, complete: bool,
@@ -461,14 +488,18 @@ def write_manifest(run_dir: Path, done: bool = False, intermediate: bool = True)
     return bool(sources)
 
 
-#: The frame around the 3D view: one of the page's panels (``style.py``, 3DView's glass) on the
-#: viewer's own ground colour, so the iframe edge does not show.
+#: The frame around the 3D view: one of the page's panels (``style.py``, 3DView's glass), its
+#: ground the panels' colour (``viewer/index.html`` gives the view the same).
 _FRAME = ("border:1px solid var(--block-border-color);border-radius:12px;"
-          "box-shadow:var(--glass-shadow);background:var(--demo-viewport)")
+          "box-shadow:var(--glass-shadow);background:var(--demo-view)")
 
 
-def viewer_html(run_dir: Path | None, height: int = 720, dev: bool = False) -> str:
-    """The ``<iframe>`` markup for a run's 3D scene, or a placeholder.
+#: The 3D view fills the window under the header, leaving a line for the status.
+VIEW_HEIGHT = "max(460px, calc(100vh - 150px))"
+
+
+def viewer_html(run_dir: Path | None, height: str = VIEW_HEIGHT, dev: bool = False) -> str:
+    """The ``<iframe>`` markup for a run's 3D scene; without a run, the empty view.
 
     The markup depends on nothing but the run dir, so it is emitted **once** per
     run: everything that lands later reaches the live scene through the manifest
@@ -478,7 +509,7 @@ def viewer_html(run_dir: Path | None, height: int = 720, dev: bool = False) -> s
     withheld like every other: no disk path reaches the deployed UI.
     """
     def shell(body: str) -> str:
-        return (f'<div style="height:{height}px;{_FRAME};overflow:hidden;display:flex;'
+        return (f'<div style="height:{height};{_FRAME};overflow:hidden;display:flex;'
                 f'align-items:center;justify-content:center">{body}</div>')
 
     if not VIEWER_DIST.joinpath("webview.js").is_file():
@@ -489,19 +520,14 @@ def viewer_html(run_dir: Path | None, height: int = 720, dev: bool = False) -> s
             '<div style="color:var(--demo-subdued);font-size:13px;padding:16px;text-align:center">'
             f'3D view unavailable.{where}</div>')
 
-    if run_dir is None:
-        return shell('<div style="color:var(--demo-subdued);font-size:13px">3D view appears once '
-                     'preprocessing has run.</div>')
-
-    query = urllib.parse.urlencode({
-        "bundle": _bundle_url(),
-        "manifest": _url(_manifest_path(run_dir)),
-        "ui": "1" if UI_DEFAULT else "0",
-    })
+    params = {"bundle": _bundle_url(), "ui": "1" if UI_DEFAULT else "0"}
+    if run_dir is not None:
+        params["manifest"] = _url(_manifest_path(run_dir))
+    query = urllib.parse.urlencode(params)
     src = f"{_url(VIEWER_PAGE)}?{query}"
     return (
         # `viewer3d` is what UI_TOGGLE_JS addresses the frame by.
-        f'<iframe class="viewer3d" src="{src}" style="width:100%;height:{height}px;'
+        f'<iframe class="viewer3d" src="{src}" style="width:100%;height:{height};'
         f'{_FRAME}" '
         f'allow="fullscreen"></iframe>'
     )

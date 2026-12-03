@@ -73,6 +73,7 @@ several methods share one Python environment. The warm worker is a child process
 |------|---------------------------|
 | `ROOT` | The method's repository root. Example scenes are read from `ROOT/demo/data`, the 3D view's bundle from `ROOT/submodules/3DView/demo/dist` (or `DEMO_VIEWER_DIST`). The default work dir is `ROOT/results/demo_app`. Runs start in `ROOT` |
 | `NAME`, `TITLE` | Page title and header |
+| `BRAND`, `BRAND_CSS` | Optional. `TITLE`'s leading word(s) the header styles as a logo (`span.title-brand`), and that style (which may also restyle the run button, `button.run-btn`) |
 | `VERSION` | Optional. Shown in the footer as `<NAME> demo <VERSION>`, to tell which version a host runs |
 | `MODES`, `DEV_MODES` | Settings offered, `{mode: header label}` (`DEV_MODES` only with `--dev`). Mode names are `image`, `multiview` and `dynamic`: the upload widgets depend on them |
 | `CLIP_FRAMES` | Frames an uploaded video is sampled to, in `dynamic` |
@@ -82,6 +83,8 @@ several methods share one Python environment. The warm worker is a child process
 | `ENV` | Environment added for the worker |
 | `ENTRY` | What the worker runs, as `python <ENTRY> <overrides>` (`-m <package>` or a script) |
 | `REPLAYS_URL` | Where recordings of the examples are fetched from, or empty |
+| `RECORDED_OPTIONS` | Labels of the `OPTIONS` the examples are recorded with ticked (optional) |
+| `DEFAULT_ON`, `ADVANCED_OPTIONS` | Optional. Labels of the `OPTIONS` that start ticked, and of those shown under "Advanced" |
 | `LOW_VRAM_BELOW_GIB` | Below this much free GPU memory, Auto low-VRAM is on |
 | `run_overrides(mode, data_root, scene, low_vram, args)` | `(overrides, stage)`: one run's overrides, and a command to run before it (or `None`) |
 | `worker_overrides(roomy)` | Overrides added to every run of the warm worker |
@@ -90,6 +93,7 @@ several methods share one Python environment. The warm worker is a child process
 | `gpu_seconds(overrides)` | GPU time a run asks ZeroGPU for |
 | `stage_seconds(cmd)` | The same for a stage. Needed only when `run_overrides` returns stages |
 | `STEPS` | The step table's `(block, config section)` pairs, in run order |
+| `STEP_LABELS` | Optional. What the status line calls each step, `{block: text}` |
 | `PHASES` | `(line the run prints, status shown)` pairs for its startup |
 
 ### What the app reads from a run

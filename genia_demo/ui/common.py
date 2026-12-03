@@ -42,12 +42,17 @@ CSS = style.CSS + """
 
 
 @contextlib.contextmanager
-def header(title: str):
-    """The title bar, a 3DView glass panel; what is built inside lands on its right."""
+def header(title: str, brand: str = ""):
+    """The title bar, a 3DView glass panel; what is built inside lands on its right.
+    ``brand``, the title's first word(s), gets a ``span.title-brand`` for the method to
+    style."""
+    rest = title.removeprefix(brand)
+    logo = (f'<span class="title-brand">{html.escape(brand)}</span>'
+            if brand and rest != title else "")
     with gr.Row(elem_classes=["app-header"]):
         gr.HTML(
             '<div class="app-header-brand">'
-            f'<span class="app-header-title">{html.escape(title)}</span>'
+            f'<span class="app-header-title">{logo}{html.escape(rest if logo else title)}</span>'
             '</div>',
             padding=False,
         )
@@ -70,7 +75,7 @@ def credits(version: str = ""):
 
 def run_stop_buttons(label: str):
     """The Run button and the red Stop that takes its place while a run is in flight."""
-    run = gr.Button(label, variant="primary")
+    run = gr.Button(label, variant="primary", elem_classes=["run-btn"])
     stop = gr.Button("⏹ Stop", variant="stop", visible=False, elem_classes=["stop-btn"])
     return run, stop
 
@@ -166,22 +171,37 @@ def _running_step(log: str) -> str:
     return "final" if last == "evaluation" else last
 
 
-def status_text(finished: bool, returncode, log: str, elapsed: float, phases=()) -> str:
+def _position(run_dir: Path, log: str, blocks):
+    """``(index, steps)`` of the running block among the run's steps, or None before the
+    first block."""
+    steps = _steps(run_dir, blocks)
+    if steps is None or not _BANNER.search(log):
+        return None
+    current = _running_step(log)
+    return (steps.index(current) if current in steps else 0), steps
+
+
+def status_text(finished: bool, returncode, log: str, elapsed: float, phases=(),
+                run_dir=None, blocks=(), labels=None) -> str:
     """The one-line run status, with an elapsed clock as the liveness cue. ``phases`` are
-    ``(log marker, label)`` pairs naming the startup work before the first block."""
+    ``(log marker, label)`` pairs naming the startup work before the first block; ``labels``
+    name the blocks (``{block: text}``), ``run_dir`` and ``blocks`` count them."""
     if not finished:
         phase = "Warming up…"
         for marker, label in phases:
             if marker in log:
                 phase = label
-        if _BANNER.search(log):
-            phase = f"Running `{_running_step(log)}`…"
-        return f"⏳ {phase} · {mmss(elapsed)}"
+        if run_dir is not None and (at := _position(run_dir, log, blocks)):
+            index, steps = at
+            name = steps[index]
+            phase = (f"{(labels or {}).get(name) or name.replace('_', ' ').capitalize()} · "
+                     f"step {index + 1} of {len(steps)}")
+        return f"{phase} · {mmss(elapsed)}"
     if returncode == 0:
-        return f"✅ Done in {mmss(elapsed)}"
+        return f"Done in {mmss(elapsed)}"
     if returncode in (-signal.SIGTERM, -signal.SIGKILL):
-        return "⏹ Stopped"
-    return f"❌ Failed (exit code {returncode}); the log says why"
+        return "Stopped"
+    return f"Failed (exit code {returncode}); the log says why"
 
 
 #: A line a method prints to report a loop's progress (GenIA: ``core/utils/progress.py``):
@@ -201,27 +221,17 @@ def read_progress(line: str):
         return None
 
 
-def task_bars(tasks: dict) -> str:
-    """One bar per task the running block has reported (``{task: (n, total, stopped)}``),
-    after 3DView's slider tracks; empty when there is none. A loop that stopped early shows
-    full, its count saying so."""
-    if not tasks:
-        return ""
-    rows = []
-    for task, (n, total, stopped) in tasks.items():
-        if stopped:
-            width = 100.0
-        elif total:
-            width = 100.0 * min(n / total, 1.0)
-        else:
-            width = 0.0
-        count = f"{n} / {total if total else '?'}" + (" · stopped early" if stopped else "")
-        rows.append(
-            f'<div class="task-row"><span>{html.escape(task)}</span>'
-            f'<span class="task-count">{count}</span>'
-            f'<div class="task-track"><div class="task-fill" style="width:{width:.1f}%">'
-            '</div></div></div>')
-    return '<div class="task-list">' + "".join(rows) + "</div>"
+def progress_bar(run_dir: Path, log: str, tasks: dict, blocks) -> str:
+    """One bar for the whole run, after 3DView's slider tracks: the steps done, plus the
+    running block's last reported loop (``{task: (n, total, stopped)}``)."""
+    part = 0.0
+    if tasks:
+        n, total, stopped = list(tasks.values())[-1]
+        part = 1.0 if stopped else min(n / total, 1.0) if total else 0.0
+    at = _position(run_dir, log, blocks)
+    done = (at[0] + part) / len(at[1]) if at else 0.0
+    return ('<div class="task-list"><div class="task-track">'
+            f'<div class="task-fill" style="width:{100 * done:.1f}%"></div></div></div>')
 
 
 def block_progress(run_dir: Path, log: str, name: str, blocks) -> str:

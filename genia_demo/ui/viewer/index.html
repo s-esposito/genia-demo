@@ -10,7 +10,8 @@
       Gradio apps as an <iframe>: the bundle in a page of our own, with a host bridge
       (3DView's docs/embedding.md, "The bundle in your own page").
 
-      Everything is driven by one query param, `manifest`: the URL of a JSON file
+      Without a `manifest` the view stays empty (no run yet). With one, everything is driven
+      by it: the URL of a JSON file
       `{sources, done, hidePoints, hideVoxelGrid, livePoses}` the Python side (viewer.py)
       rewrites as the run produces content. It is POLLED rather than baked into the URL
       because the run grows a scene: the cameras appear after preprocessing and the
@@ -22,10 +23,10 @@
       3DView's API too: `configure`, `removeItem`, `setItemVisible`, `setTransform`.
     -->
     <style>
-      /* The ground colour of 3DView's theme, which follows the app's (hostTheme below). */
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1d;
+      /* The app's panel colour, in its light or dark mode (hostTheme below; GROUND). */
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #222225;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
-      html.light, html.light body { background: #e8e8e9; }
+      html.light, html.light body { background: #fafafa; }
       canvas { display: block; position: fixed; top: 0; left: 0; }
       /* Where the bundle writes loading progress and errors. */
       #status {
@@ -37,6 +38,11 @@
         border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px;
         font-size: 13px; line-height: 1.5; z-index: 100; pointer-events: none;
       }
+      /* The empty view's own line, before any run. */
+      #hint { position: fixed; inset: 0; display: none; align-items: center;
+        justify-content: center; text-align: center; padding: 16px; color: #9aa0aa;
+        font-size: 13px; pointer-events: none; z-index: 10; }
+      html.light #hint { color: #5b6478; }
       #status code { background: rgba(255,255,255,.1); padding: 1px 5px; border-radius: 4px; }
       html.light #status { color: #1e2436; background: rgba(255, 255, 255, 0.8);
         border-color: rgba(0, 0, 0, 0.12); }
@@ -45,6 +51,7 @@
   </head>
   <body>
     <div id="status">Loading viewer…</div>
+    <div id="hint">Pick a scene and press Reconstruct</div>
     <script>
       (function () {
         const q = new URLSearchParams(location.search);
@@ -68,6 +75,8 @@
           const body = hostBody();
           return (body ? body.classList.contains("dark") : scheme.matches) ? "dark" : "light";
         };
+        // The view's ground: the app's panels' colour (style.py's `view`).
+        const GROUND = { light: "#fafafa", dark: "#222225" };
         const applyTheme = (theme) => document.documentElement.classList.toggle("light", theme === "light");
         applyTheme(hostTheme());
 
@@ -78,8 +87,12 @@
         window.__viewerHost = {
           config: {
             theme: hostTheme(),
+            background: GROUND[hostTheme()],
             show: { grid: false, axes: false, box: false },
-            ui: { panels: panels(q.get("ui") !== "0") },
+            // Before a run there is nothing to list: no panels, and the page's own hint.
+            // No theme buttons: the view follows the app's mode.
+            ui: { panels: q.get("manifest") ? panels(q.get("ui") !== "0") : false,
+                  themeSwitcher: false },
             interaction: { edit: false, physics: false },
           },
           postMessage() {},
@@ -93,14 +106,13 @@
         const followTheme = () => {
           const theme = hostTheme();
           applyTheme(theme);
-          send({ type: "configure", theme });
+          send({ type: "configure", theme, background: GROUND[theme] });
         };
         const body = hostBody();
         if (body) new MutationObserver(followTheme).observe(body, { attributeFilter: ["class"] });
         else scheme.addEventListener("change", followTheme);
 
-        const manifest = q.get("manifest");
-        if (!manifest) { fail("No `manifest` parameter — nothing to load."); return; }
+        const manifest = q.get("manifest");   // none before a run: the empty view
 
         const POLL_MS = 1500;
         const POSES_MS = 500;
@@ -204,7 +216,10 @@
         );
         // The bundle listens from the end of its script on (it posts `ready` then), so the
         // first sources can be posted as soon as it has run.
-        script.onload = () => poll();
+        script.onload = () => {
+          if (manifest) poll();
+          else document.getElementById("hint").style.display = "flex";
+        };
         document.body.appendChild(script);
       })();
     </script>

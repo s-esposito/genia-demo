@@ -50,7 +50,9 @@ def main():
     worker = app.new_runner(roomy)
     failed = 0
     for mode, scene in todo:
-        if replay.recording(replays, mode, scene) and not args.force:
+        key = app.recording_key(mode, app.DATA / mode / scene)
+        root = replay.recording(replays, mode, scene)
+        if root and replay.matches(root, key) and not args.force:
             print(f"{mode}/{scene}: recorded already (--force redoes it)")
             continue
         print(f"{mode}/{scene}: recording…", flush=True)
@@ -58,7 +60,8 @@ def main():
             run_dir = Path(tmp) / "run"
             overrides, stage = method.run_overrides(
                 mode, app.DATA, scene, low_vram,
-                [*method.RUN_ARGS, *worker.warm, f"output.output_dir={run_dir}"])
+                [*key["settings"], *method.RUN_ARGS, *worker.warm,
+                 f"output.output_dir={run_dir}"])
             if stage:
                 stage = worker.new_stage(stage)
                 for chunk in stage.run():
@@ -68,7 +71,7 @@ def main():
                     print(f"{mode}/{scene}: staging failed (exit code {stage.returncode})")
                     continue
             replay.record(worker.run(overrides), run_dir, replays / mode / scene,
-                          lambda: worker.returncode)
+                          lambda: worker.returncode, key)
         if worker.returncode:
             failed += 1
             shutil.rmtree(replays / mode / scene)   # a failed run is not worth replaying

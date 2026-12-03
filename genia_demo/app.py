@@ -84,38 +84,141 @@ _VIDEO_EXTS = {".mp4", ".mov", ".webm", ".avi", ".mkv"}
 #: Uploads are downscaled to this long side (the bundled scenes are at most 1024 px).
 MAX_SIDE = 1024
 _PREVIEW_MAX = 512     # longest side shipped to the browser
-_THUMB_MAX = 320       # longest side of an example-grid thumbnail
+_THUMB_MAX = 480       # longest side of an example-grid thumbnail
 _GRID_COLS = 4
-_CARD_COLS = 6       # example-scene cards per row: narrow enough to crop a photo only a little
-_CARD_PX = 170
+_CARD_PX = 112         # height of an example-scene card; its width follows the image's shape
 LOG_LINES = 200
 #: Where the run's output splits into lines: after "\n", or after a "\r" not followed by "\n".
 _LINE_END = re.compile(r"(?<=\n)|(?<=\r)(?!\n)")
 #: Outline thickness of a mask preview in DISPLAYED pixels, in a `_TILE_PX` tile.
 _OUTLINE_PX = 2
 #: Display height of the first-view canvas in "Add your own".
-_CANVAS_PX = 260
+_CANVAS_PX = 440
 #: Click marker radius, as a fraction of the image's short side.
 _MARKER_FRAC = 0.012
 _POSITIVE_RGB, _NEGATIVE_RGB = (60, 220, 90), (240, 70, 70)
 
-# Gallery tiles at a fixed size (Gradio's grid makes one image fill a wide column).
+#: About the width of the left column, in px (the selected scene's gallery fills it).
+_PANEL_PX = 370
+#: The most height the selected scene's views take.
+_SELECTED_MAX_PX = 340
+#: Mask outlines are drawn for an image shown at least this big: thinner ones would vanish in
+#: the enlarged view, thicker ones cover a small tile.
+_OUTLINE_MIN_SHOWN_PX = 256
+# Upload-preview tiles at a fixed size (Gradio's grid makes one image fill a wide column).
 _TILE_PX = 150
 _GALLERY_PX = 170
 _CSS = f"""
-.scene-tiles {{ padding-top: 40px; }}
+/* The selected scene: every view whole, in as many columns as their number asks (_columns),
+   each numbered. A click enlarges one. */
 .scene-summary, .scene-summary p, .live-note, .live-note p {{ text-align: center; }}
-.scene-tiles .grid-wrap {{ height: {_GALLERY_PX}px !important; min-height: 0 !important;
-                           max-height: none !important; }}
-.scene-tiles .grid-container {{
-  grid-template-columns: repeat(auto-fill, minmax(0, {_TILE_PX}px)) !important;
-  grid-template-rows: none !important;
-  grid-auto-rows: minmax(0, {_TILE_PX}px) !important;
-  justify-content: start;
-}}
-.scene-tiles .thumbnail-item {{ max-width: {_TILE_PX}px; max-height: {_TILE_PX}px; }}
+.summary {{ display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: 6px 10px; }}
+.summary > span {{ color: var(--body-text-color-subdued); }}
+.summary .chip {{ display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px;
+  border-radius: 99em; background: var(--block-background-fill);
+  border: 1px solid var(--block-border-color); color: var(--body-text-color); }}
+.summary .chip i {{ width: 8px; height: 8px; border-radius: 50%; }}
+.scene-tiles .grid-wrap {{ height: auto !important; min-height: 0 !important;
+  max-height: none !important; overflow: hidden !important; }}
+.scene-tiles .grid-wrap:has(.grid-container > :nth-child(17)) {{
+  max-height: {_SELECTED_MAX_PX + 24}px !important; overflow-y: auto !important; }}
+.scene-tiles .grid-container {{ grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: none !important; grid-auto-rows: auto !important; gap: 6px !important; }}
+.scene-tiles .grid-container:has(> :nth-child(2)) {{
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }}
+.scene-tiles .grid-container:has(> :nth-child(5)) {{
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }}
+.scene-tiles .grid-container:has(> :nth-child(10)) {{
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }}
+.scene-tiles .grid-container .gallery-item, .scene-tiles .grid-container .thumbnail-item {{
+  width: 100%; height: auto !important; aspect-ratio: auto !important; }}
+.scene-tiles .grid-container .thumbnail-item {{ position: relative; border-radius: 8px;
+  overflow: hidden; }}
+.scene-tiles .grid-container .thumbnail-item img {{ width: 100%; height: auto !important;
+  display: block; }}
+/* Every view whole under one cap on the gallery's height (a portrait one would take the
+   page): a tile's share of it, by the rows its columns make (up to 16 views; more scroll). */
+.scene-tiles .grid-container img {{ object-fit: contain; max-height: {_SELECTED_MAX_PX}px; }}
+.scene-tiles .grid-container:has(> :nth-child(3)) img {{
+  max-height: {(_SELECTED_MAX_PX - 6) // 2}px; }}
+.scene-tiles .grid-container:has(> :nth-child(5)) img {{
+  max-height: {(_SELECTED_MAX_PX - 12) // 3}px; }}
+.scene-tiles .grid-container:has(> :nth-child(10)) img {{
+  max-height: {(_SELECTED_MAX_PX - 18) // 4}px; }}
+/* The enlarged view: room for the image over its strip of thumbnails. */
+.scene-tiles:has(.preview) {{ min-height: 440px; }}
+.scene-tiles .grid-container .caption-label {{ position: absolute; top: 4px; left: 4px;
+  right: auto; bottom: auto;
+  max-width: calc(100% - 8px); padding: 1px 6px; border: 0; border-radius: 99em;
+  background: rgba(0, 0, 0, .62); color: #fff; font-size: 10px; font-weight: 600;
+  font-variant-numeric: tabular-nums; line-height: 1.5; pointer-events: none; }}
 .scene-card button, .scene-card .image-frame {{ width: 100%; height: 100%; }}
-.scene-card img {{ object-fit: cover !important; width: 100%; height: 100%; }}
+.scene-card img {{ object-fit: contain !important; width: 100%; height: 100%; }}
+/* "Add your own": a dashed card of the examples' height. */
+.gradio-container button.add-card {{ width: {_CARD_PX}px; height: {_CARD_PX}px;
+  font-size: 13px; font-weight: 600; white-space: normal;
+  border: 1.5px dashed var(--body-text-color-subdued) !important;
+  border-radius: 12px; background: transparent !important; box-shadow: none !important; }}
+.gradio-container button.add-card:hover, .gradio-container button.add-card.selected {{
+  border-color: var(--color-accent) !important; color: var(--color-accent) !important; }}
+/* Example cards keep their own widths and wrap, so every image shows whole (Gradio would
+   stretch a row's children to equal shares). */
+.gradio-container .scene-row {{ flex-wrap: wrap !important; justify-content: flex-start; }}
+.gradio-container .scene-row > .scene-cell {{ flex: 0 0 auto !important; min-width: 0 !important;
+                                            max-width: 100%; }}
+/* An example's name on its card, as the views are numbered. */
+.gradio-container .scene-card label.float {{ top: auto; bottom: 5px; left: 5px;
+  max-width: calc(100% - 10px); padding: 1px 7px; border-radius: 99em; border: 0;
+  background: rgba(0, 0, 0, .62) !important; color: #fff; font-size: 11px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: none; }}
+.gradio-container .scene-card label.float span {{ display: none; }}
+.gradio-container .scene-card [data-testid="block-label"] svg {{ display: none; }}
+/* The scene gallery and "Add your own", each one panel like the settings. */
+.gradio-container .tile-panel, .gradio-container .add-panel {{ padding: 14px;
+  border-radius: 12px; border: 1px solid var(--block-border-color);
+  background: var(--block-background-fill); box-shadow: var(--glass-shadow); gap: 8px; }}
+/* Nothing to say yet under the 3D view: no room taken. */
+.gradio-container .view-column .run-status:not(:has(p)) {{ display: none; }}
+.gradio-container .add-panel .block:not(.hide-container) {{ box-shadow: none; }}
+.gradio-container .add-panel [data-testid="block-label"] {{ background: transparent !important;
+  box-shadow: none !important; }}
+/* The strip of an upload's views: each whole, in tiles of one height. */
+.gradio-container .strip .thumbnail-item {{ height: 120px !important;
+  aspect-ratio: auto !important; }}
+.gradio-container .strip .thumbnail-item img {{ object-fit: contain !important; width: 100%;
+  height: 100%; }}
+.field-title {{ font-size: 12px; color: var(--body-text-color-subdued); margin: 2px 0; }}
+.pt-note, .pt-note p {{ color: var(--body-text-color-subdued); }}
+/* The 3D view stays beside the settings as they scroll, filling the window's height. (Inside
+   @media, a selector must not name .gradio-container: Gradio prefixes it.) */
+@media (min-width: 900px) {{
+  div.view-column.view-column {{ position: sticky; top: 72px; align-self: flex-start; }}
+}}
+/* The results: one panel under the status, its downloads sharing the width. */
+.view-column .section-title {{ margin-top: 2px; }}
+.downloads {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px; margin-top: 14px; padding: 14px; border-radius: 12px;
+  border: 1px solid var(--block-border-color); background: var(--block-background-fill);
+  box-shadow: var(--glass-shadow); }}
+.downloads a.download {{ display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  border-radius: 8px; background: var(--button-secondary-background-fill);
+  box-shadow: var(--glass-shadow-sm); color: var(--body-text-color) !important;
+  text-decoration: none !important; font-weight: 500;
+  transition: background .15s ease, transform .1s ease; }}
+.downloads a.download:hover {{ background: var(--button-secondary-background-fill-hover);
+  transform: translateY(-1px); }}
+.downloads a.download svg {{ flex: none; color: var(--color-accent); }}
+.downloads a.download > * {{ margin-top: 0; margin-bottom: 0; line-height: 20px; }}
+.downloads small {{ margin-left: auto; color: var(--body-text-color-subdued); font-weight: 400;
+  font-variant-numeric: tabular-nums; white-space: nowrap; }}
+/* Advanced follows the settings above it at once: their own padding is the gap. */
+.gradio-container .controls-tile {{ gap: 0; }}
+.gradio-container .block.advanced {{ background: transparent; border: none !important;
+  box-shadow: none !important; padding: 0 12px 10px !important; margin-top: -4px !important;
+  overflow: visible !important; }}
+.gradio-container .advanced > button.label-wrap {{ padding: 0; }}
+.gradio-container .advanced .block:not(.advanced) {{ padding-left: 0; padding-right: 0; }}
 {gc.CSS}
 """
 
@@ -211,7 +314,12 @@ def _instance_borders(ids: np.ndarray, shown_px: int = _TILE_PX) -> np.ndarray:
     return (grey_dilation(ids, size=size) != grey_erosion(ids, size=size)) & (ids > 0)
 
 
-def _preview(rgb_path: Path, mask_path: Path):
+def _columns(n: int) -> int:
+    """Columns of the selected scene's gallery for ``n`` views (as ``_CSS`` lays it out)."""
+    return 1 if n == 1 else 2 if n <= 4 else 3 if n <= 9 else 4
+
+
+def _preview(rgb_path: Path, mask_path: Path, shown_px: int = _TILE_PX):
     """``(overlay, ids)``: the RGB outlined in its instances' palette colours, and the ids."""
     rgb_im = _fit(Image.open(rgb_path).convert("RGB"))
     mask_im = _fit(Image.open(mask_path), rgb_im.size, Image.NEAREST)
@@ -224,7 +332,8 @@ def _preview(rgb_path: Path, mask_path: Path):
         colours[:len(flat)] = flat
     else:
         colours[1:] = (255, 0, 0)
-    overlay = np.where(_instance_borders(ids)[..., None], colours[ids].astype(np.float32), rgb)
+    overlay = np.where(_instance_borders(ids, shown_px)[..., None],
+                       colours[ids].astype(np.float32), rgb)
     return overlay.astype(np.uint8), {int(i) for i in np.unique(ids) if i}
 
 
@@ -604,6 +713,79 @@ def _view_noun(mode: str) -> str:
     return "frame" if mode == "dynamic" else "view"
 
 
+def default_ticks(mode: str) -> list[bool]:
+    """The option boxes as they start: ticked, those the method names in ``DEFAULT_ON``."""
+    on = getattr(method, "DEFAULT_ON", ())
+    return [label in on for label, *_ in method.options(mode)]
+
+
+def recorded_ticks(mode: str) -> list[bool]:
+    """The option boxes as the bundled examples were recorded: ticked, those the method
+    names in ``RECORDED_OPTIONS``."""
+    ticked = getattr(method, "RECORDED_OPTIONS", ())
+    return [label in ticked for label, *_ in method.options(mode)]
+
+
+def default_picks(mode: str) -> list[str]:
+    return [next(iter(names)) for _, _, names in method.choices(mode)]
+
+
+def settings_args(mode: str, ticked, picked) -> list[str]:
+    """What the option boxes and choice menus, set so, add to a run's command line."""
+    return [*(arg for on, (_, _, yes, no) in zip(ticked, method.options(mode), strict=True)
+              for arg in (yes if on else no)),
+            *(arg for pick, (_, _, names) in zip(picked, method.choices(mode), strict=True)
+              for arg in names[pick])]
+
+
+def recording_key(mode: str, scene_dir) -> dict:
+    """What a recording of this bundled scene must be of: its inputs as they are now, run
+    with the recordings' settings."""
+    pairs, index_path = _scene_pairs(mode, scene_dir)
+    files = [f for pair in pairs for f in pair] + ([index_path] if index_path else [])
+    return {"inputs": replay_mod.digest(files),
+            "settings": settings_args(mode, recorded_ticks(mode), default_picks(mode))}
+
+
+#: What the page offers to download of a run: ``(suffix of the file's name, label)``.
+_DOWNLOADS = ((".ply", "Splats (.ply)"), (".zip", "Splats, every frame (.zip)"),
+              ("poses.json", "Poses (.json)"))
+
+
+def _size(n: int) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e5 else f"{max(1, round(n / 1e3))} kB"
+
+
+#: The arrow into a tray on a download button.
+_DOWNLOAD_ICON = ('<svg viewBox="0 0 24 24" width="16" height="16" fill="none" '
+                  'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                  'stroke-linejoin="round" aria-hidden="true">'
+                  '<path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>')
+
+
+def _downloads(files) -> str:
+    """The results panel: a download button per file, with its size."""
+    buttons = "".join(
+        f'<a class="download" href="{gv._url(f)}" download="{html.escape(f.name)}">'
+        f'{_DOWNLOAD_ICON}'
+        f'<span>{next((label for end, label in _DOWNLOADS if f.name.endswith(end)), f.name)}'
+        f'</span><small>{_size(f.stat().st_size)}</small></a>' for f in files)
+    return f'<div class="section-title">Results</div><div class="downloads">{buttons}</div>'
+
+
+def _title(scene: str) -> str:
+    """A scene folder's name as the page shows it: ``lab_duo`` -> "Lab duo"."""
+    return "Your upload" if scene.startswith("upload_") else scene.replace("_", " ").capitalize()
+
+
+def _chips(ids, names) -> str:
+    """The objects, each a chip of its mask outline's colour and its name."""
+    colours = np.array(palette(), np.uint8).reshape(-1, 3)
+    return "".join(
+        f'<span class="chip"><i style="background:rgb({",".join(map(str, colours[i]))})"></i>'
+        f'{html.escape(str(names.get(str(i), {}).get("class", i)))}</span>' for i in sorted(ids))
+
+
 def describe(mode: str, scene_dir):
     """``(gallery, summary)`` for a staged scene: its views outlined by their masks."""
     if not scene_dir:
@@ -611,27 +793,27 @@ def describe(mode: str, scene_dir):
     scene = Path(scene_dir).name
     pairs, index_path = _scene_pairs(mode, scene_dir)
     if not pairs:
-        return [], f"❌ `{scene}` has no input images."
+        return [], f"Error: `{scene}` has no input images."
     if missing := [m for _, m in pairs if not m.is_file()]:
-        return [], f"❌ `{scene}` has no mask for {missing[0].name}."
+        return [], f"Error: `{scene}` has no mask for {missing[0].name}."
     gallery, ids = [], set()
-    for rgb, mask in pairs:
-        overlay, view_ids = _preview(rgb, mask)
-        gallery.append(overlay)
+    shown_px = max(_PANEL_PX // _columns(len(pairs)), _OUTLINE_MIN_SHOWN_PX)
+    for i, (rgb, mask) in enumerate(pairs):
+        overlay, view_ids = _preview(rgb, mask, shown_px)
+        gallery.append((overlay, f"{_view_noun(mode)} {i}"))
         ids |= view_ids
     if not ids:
-        return gallery, f"❌ `{scene}` has empty masks: nothing to reconstruct."
+        return gallery, f"Error: `{scene}` has empty masks: nothing to reconstruct."
     names = json.loads(index_path.read_text()) if index_path.is_file() else {}
-    listed = ", ".join(f"{i}:{names[str(i)]['class']}" if str(i) in names else str(i)
-                       for i in sorted(ids))
-    return gallery, (f"✅ `{scene}` — {_count(len(pairs), _view_noun(mode))}, "
-                     f"{_count(len(ids), 'object')} [{listed}].")
+    counts = f"{_count(len(pairs), _view_noun(mode))} · {_count(len(ids), 'object')}"
+    return gallery, (f'<div class="summary"><b>{html.escape(_title(scene))}</b>'
+                     f'<span>{counts}</span>{_chips(ids, names)}</div>')
 
 
 # --- the app -----------------------------------------------------------------------------
 
 #: The status of a request waiting for other GPU work to end.
-_WAITING = "⏳ Waiting for the GPU (a run or another segmentation is using it)…"
+_WAITING = "Waiting for the GPU (a run or another segmentation is using it)…"
 #: A session hash as Gradio makes them (it comes from the browser: checked before it names a
 #: folder).
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -740,8 +922,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if not thumb.is_file() or thumb.stat().st_mtime < rgb.stat().st_mtime:
                 thumb.parent.mkdir(parents=True, exist_ok=True)
                 _fit(Image.open(rgb).convert("RGB"), max_side=_THUMB_MAX).save(thumb)
+            with Image.open(thumb) as im:
+                width = round(_CARD_PX * im.width / im.height)
             cards.append({"dir": scene_dir, "name": Path(scene_dir).name, "thumb": str(thumb),
-                          "views": len(pairs)})
+                          "width": width, "views": len(pairs)})
         return cards
 
     # The GPU's work takes turns: live runs (``run_slots``: as many at once as the runner
@@ -797,16 +981,16 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         live_latest.pop(session, None)   # this visitor's pending previews give way
         yield from wait_for_gpu(seg_lock, None, (*[gr.skip()] * 3, _WAITING, False))
         try:
-            yield gr.skip(), gr.skip(), gr.skip(), "⏳ Segmenting with SAM3…", False
+            yield gr.skip(), gr.skip(), gr.skip(), "Segmenting with SAM3…", False
             masks, index = segmenter.segment(str(frames_dir), len(views), views[0].shape[:2],
                                              names, entries)
         except gr.Error as exc:   # said in the caption too, which still reads "Segmenting…"
-            yield gr.skip(), gr.skip(), gr.skip(), f"❌ {exc.message}", False
+            yield gr.skip(), gr.skip(), gr.skip(), f"Error: {exc.message}", False
             return
         finally:
             seg_lock.release()
         if not index:
-            yield gr.skip(), gr.skip(), gr.skip(), "❌ SAM3 found nothing to segment.", False
+            yield gr.skip(), gr.skip(), gr.skip(), "Error: SAM3 found nothing to segment.", False
             return
         scene_dir = str(stage(session_dir(session) / "data", mode, scene, views, masks, index))
         yield scene_dir, scene_list + [scene_dir], *describe(mode, scene_dir), True
@@ -825,7 +1009,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         names = _names(classes)
         if len({np.shape(f) for f in frames}) > 1:
             yield (_pt_draw(frames[view], entries, view), frames, frames,
-                   f"❌ The {_view_noun(mode)}s differ in size: SAM3 needs them equal.")
+                   f"Error: the {_view_noun(mode)}s differ in size: SAM3 needs them equal.")
             return
         if not names and not _clicked(entries):
             yield (_pt_draw(frames[view], entries, view), frames, frames,
@@ -833,8 +1017,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return
         live_latest[session] = token = object()
         first = getattr(segmenter, "proc", True) is None   # SAM3 not started yet (worker app)
-        yield gr.skip(), gr.skip(), gr.skip(), ("⏳ Loading SAM3 (the first time, ~20 s)…"
-                                                if first else "⏳ Updating…")
+        yield gr.skip(), gr.skip(), gr.skip(), ("Loading SAM3 (the first time, ~20 s)…"
+                                                if first else "Updating…")
         waited = 0
         while not seg_lock.acquire(timeout=1):   # each second: a newer request, or a page gone
             if live_latest.get(session) is not token:
@@ -843,7 +1027,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             waited += 1
             if waited == 10:
                 yield (gr.skip(), gr.skip(), gr.skip(),
-                       "⏳ Waiting for the GPU (another run is using it)…")
+                       "Waiting for the GPU (another run is using it)…")
         masks = index = error = None
         try:
             if live_latest.get(session) is not token:   # a newer request follows
@@ -863,26 +1047,50 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         found = bool(masks) and any(m.any() for m in masks)
         shown = ([_live_overlay(f, m) for f, m in zip(frames, masks, strict=True)] if found
                  else list(frames))
-        note = (f"❌ {error}" if error else _legend(masks, index) if found
+        note = (f"Error: {error}" if error else _legend(masks, index) if found
                 else f"Nothing found for “{html.escape(', '.join(names))}”." if names
                 else "Nothing found at the clicks.")
         yield _pt_draw(shown[view], entries, view), shown, shown, note
 
     def recorded(mode, scene_dir):
-        """Whether a bundled example scene has a recording: here, or published (the method's
-        ``REPLAYS_URL``, fetched when first played)."""
+        """Whether a bundled example scene has a recording of its inputs as they are: here,
+        or published (the method's ``REPLAYS_URL``, fetched, and checked, when first
+        played)."""
         if not scene_dir or Path(scene_dir).parent != DATA / mode:
             return False
         scene = Path(scene_dir).name
-        return bool(replay_mod.recording(replay_root, mode, scene)
-                    or replay_mod.is_published(mode, scene, method.REPLAYS_URL))
+        if root := replay_mod.recording(replay_root, mode, scene):
+            return replay_mod.matches(root, recording_key(mode, scene_dir))
+        return replay_mod.is_published(mode, scene, method.REPLAYS_URL)
+
+    def playable(mode, scene_dir, extra, ticked, picked):
+        """Whether the scene has a recording made with the settings as they are."""
+        return (not (extra or "").strip()
+                and settings_args(mode, ticked, picked)
+                == settings_args(mode, recorded_ticks(mode), default_picks(mode))
+                and recorded(mode, scene_dir))
 
     def select_scene(mode, scene_dir):
-        return scene_dir, *describe(mode, scene_dir), recorded_box(mode, scene_dir)
+        return scene_dir, *describe(mode, scene_dir)
 
-    def recorded_box(mode, scene_dir):
-        """The "Play recorded runs" box shows only for a scene that has a recording."""
-        return gr.update(visible=bool(recorded(mode, scene_dir)))
+    def scene_settings(mode, scene_dir):
+        """The settings a newly selected scene starts with: a recorded example, those of its
+        recording; anything else keeps the visitor's, but for the boxes the recordings tick
+        (back to the method's default)."""
+        ticks, picks = recorded_ticks(mode), default_picks(mode)
+        if recorded(mode, scene_dir):
+            return [*(gr.update(value=on) for on in ticks),
+                    *(gr.update(value=pick) for pick in picks)]
+        return [*(gr.update(value=default) if on else gr.skip()
+                  for on, default in zip(ticks, default_ticks(mode), strict=True)),
+                *(gr.skip() for _ in picks)]
+
+    def play_box(mode, scene_dir, wanted, extra, *controls):
+        """"Play recorded runs": grayed out (and unticked) unless there is a recording to
+        play, then ticked as the visitor last left it."""
+        n = len(method.options(mode))
+        can = bool(playable(mode, scene_dir, extra, controls[:n], controls[n:]))
+        return gr.update(interactive=can, value=can and wanted)
 
     def stop_session(session) -> bool:
         """Stop ``session``'s live run and replays (never another's); whether any was going."""
@@ -893,7 +1101,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         return any(stops)
 
     def halt(request: gr.Request):
-        return "⏹ Stopping…" if stop_session(request.session_hash) else "Nothing is running."
+        return "Stopping…" if stop_session(request.session_hash) else "Nothing is running."
 
     def forget(request: gr.Request):
         """The session ended (its tab closed): stop its run or replay, and delete everything it
@@ -917,26 +1125,22 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
     def run(mode, scene_dir, session, play, intermediate, low_vram, extra, *controls):
         """Reconstruct the selected scene, streaming ``[log, status, table, files, viewer, task
-        bars]``: a bundled example with a recorded run plays it when ``play`` (the panel's
-        "Play recorded runs" box) is ticked and every control is at its default (what it was
-        recorded with), without a GPU; anything else runs live. ``intermediate``: the 3D
-        view also shows the blocks' previews as they come. ``controls``: the option boxes,
-        then the choice menus."""
+        bars]``: a bundled example with a recording made with these settings plays it when
+        ``play`` (the panel's "Play recorded runs" box) is ticked, without a GPU; anything
+        else runs live. ``intermediate``: the 3D view also shows the blocks' previews as they
+        come. ``controls``: the option boxes, then the choice menus."""
         if not scene_dir:
             raise gr.Error("Select or add a scene first.")
         options = method.options(mode)
         ticked, picked = controls[:len(options)], controls[len(options):]
-        menus = [names for _, _, names in method.choices(mode)]
-        default = not any(ticked) and all(pick == next(iter(names))
-                                          for pick, names in zip(picked, menus, strict=True))
-        if play and default and recorded(mode, scene_dir):
+        if play and playable(mode, scene_dir, extra, ticked, picked):
             yield from replay(mode, scene_dir, session, intermediate)
             return
         if gpu := gpu_error():
             raise gr.Error(gpu)
         if not (yield from wait_for_gpu(run_slots, session,
                                         (gr.skip(), _WAITING, *[gr.skip()] * 4))):
-            yield gr.skip(), "⏹ Stopped", *[gr.skip()] * 4
+            yield gr.skip(), "Stopped", *[gr.skip()] * 4
             return
         try:   # holding the GPU
             scene_dir = Path(scene_dir)
@@ -947,10 +1151,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 overrides, stage = method.run_overrides(
                     mode, scene_dir.parents[1], scene_dir.name,
                     {"auto": auto_low_vram, "on": True, "off": False}[low_vram],
-                    [*(arg for on, (_, _, yes, no) in zip(ticked, options, strict=True)
-                       for arg in (yes if on else no)),
-                     *(arg for pick, names in zip(picked, menus, strict=True)
-                       for arg in names[pick]),
+                    [*settings_args(mode, ticked, picked),
                      *method.RUN_ARGS, *runner.warm, f"output.output_dir={run_dir}",
                      # no previews to show: none written either (they cost run time)
                      *([] if intermediate else ["output.save_previews=false"]),
@@ -1000,7 +1201,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         scene = Path(scene_dir).name
         root = replay_mod.recording(replay_root, mode, scene)
         if root is None:
-            yield gr.skip(), "⬇ Fetching this example's recorded run…", *[gr.skip()] * 4
+            yield gr.skip(), "Fetching this example's recorded run…", *[gr.skip()] * 4
             try:
                 root = replay_mod.fetch(replay_root, mode, scene, method.REPLAYS_URL)
             except OSError as exc:
@@ -1011,8 +1212,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if root is None:
                 raise gr.Error(f"Could not fetch the recorded run{why}: untick "
                                "**Play recorded runs** to reconstruct it live.")
+        if not replay_mod.matches(root, recording_key(mode, scene_dir)):
+            raise gr.Error("This example's published recording is of other inputs or "
+                           "settings: untick **Play recorded runs** to reconstruct it live.")
         playback = replaying[(session, mode)] = replay_mod.Replay(root)
-        note = ("▶ A recorded run of this example · untick **Play recorded runs** to "
+        note = ("Recorded run of this example · untick **Play recorded runs** to "
                 "reconstruct it again")
         try:
             yield from stream(new_run_dir(session, scene_dir, "replay_"),
@@ -1079,20 +1283,24 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     overwrite = chunk.endswith("\r")
                 rc = returncode() if ended else None
                 gv.write_manifest(run_dir, done=ended, intermediate=intermediate)
-                status = gc.status_text(ended, rc, log, time.time() - t0, method.PHASES)
+                status = gc.status_text(ended, rc, log, time.time() - t0, method.PHASES, run_dir,
+                                        method.STEPS, getattr(method, "STEP_LABELS", None))
                 if done_status and ended and rc == 0:
                     status = done_status
                 per_frame = run_dir / "final" / "gaussians" / "world"   # a clip's, one per frame
                 if ended and per_frame.is_dir() and not per_frame.with_suffix(".zip").is_file():
                     shutil.make_archive(str(per_frame), "zip", per_frame)
-                files = [str(p) for p in (
+                files = [p for p in (
                     *sorted((run_dir / "final" / "gaussians").glob("world*.ply")),
                     per_frame.with_suffix(".zip"),
                     run_dir / "final" / "poses.json") if p.is_file()]
                 yield ("\n".join(lines), status,
                        gc.block_progress(run_dir, log, method.NAME, method.STEPS),
-                       gr.update(value=files, visible=bool(files)), viewer,
-                       "" if ended else gc.task_bars(tasks))
+                       gr.update(value=_downloads(files) if files else "",
+                                 visible=bool(files)), viewer,
+                       gr.update(value="" if ended else
+                                 gc.progress_bar(run_dir, log, tasks, method.STEPS),
+                                 visible=not ended))
                 viewer = gr.skip()
                 if ended:
                     return
@@ -1109,117 +1317,154 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             scene_list = gr.State(staged)
             with gr.Row():
                 with gr.Column(scale=1):
+                    gr.HTML('<div class="section-title first">Selected scene</div>', padding=False)
                     gallery = gr.Gallery(
-                        label="Selected scene — mask overlay", value=init_gallery,
-                        columns=_GRID_COLS, object_fit="contain", allow_preview=False,
+                        show_label=False, value=init_gallery,
+                        columns=_GRID_COLS, object_fit="contain", allow_preview=True,
                         show_share_button=False, elem_classes=["scene-tiles"])
                     status = gr.Markdown(init_status, elem_classes=["scene-summary"])
-                    with gr.Accordion("Add your own", open=not staged) as add_box:
-                        if mode == "dynamic":
-                            upload = gr.File(
-                                label="One video, or the frames of a clip (sorted by filename)",
-                                file_count="multiple", file_types=[*_IMAGE_EXTS, *_VIDEO_EXTS],
-                                type="filepath")
-                        elif mode != "image":
-                            upload = gr.File(
-                                label="Views of one static scene (sorted by filename)",
-                                file_count="multiple", file_types=[*_IMAGE_EXTS], type="filepath")
-                        else:
-                            upload = gr.Image(label="Image", type="filepath", height=260)
-                        classes = gr.Textbox(label="What to reconstruct (comma-separated)",
-                                             value="", placeholder="e.g. mug, plush toy",
-                                             info="Name the objects, and/or click them below.")
-                        canvas = gr.Image(label="SAM3's masks as you prompt: click to edit",
-                                          type="numpy", interactive=False, height=_CANVAS_PX,
-                                          show_download_button=False, show_share_button=False)
-                        live_note = gr.Markdown("", elem_classes=["live-note"])
-                        strip = gr.Gallery(
-                            label=f"All {_view_noun(mode)}s: click one to prompt on it",
-                            visible=mode != "image", columns=_GRID_COLS, height=_GALLERY_PX,
-                            object_fit="contain", allow_preview=False, show_share_button=False)
-                        pt_note = gr.Markdown(_pt_summary([]))
-                        with gr.Row():
-                            point_kind = gr.Radio(
-                                [("Adds (+)", "add"), ("Carves (−)", "carve"),
-                                 ("Removes an object", "remove")],
-                                value="add", label="A click", scale=3)
-                            obj_name = gr.Textbox(label="Name of a new clicked object",
-                                                  value="object", scale=1)
-                        with gr.Row():
-                            next_btn = gr.Button("Next object", size="sm")
-                            undo_btn = gr.Button("Undo", size="sm")
-                            clear_btn = gr.Button("Clear clicks", size="sm")
-                        pts_state = gr.State([])        # the clicks (see "prompts by clicks")
-                        frames_state = gr.State([])     # every view, at preview size
-                        shown_state = gr.State([])      # every view with its last masks
-                        view_state = gr.State(0)        # the view prompted on (the canvas)
-                        prep_btn = gr.Button("Add to scenes", variant="secondary",
-                                             interactive=False)   # until an upload is read
-                        added = gr.State(False)
+                    run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
+                    gr.HTML('<div class="section-title">Settings</div>', padding=False)
                     with gr.Column(elem_classes=["controls-tile"]):
-                        options = [gr.Checkbox(label=label, value=False, info=info)
-                                   for label, info, *_ in method.options(mode)]
+                        first_recorded = bool(recorded(mode, first))
+                        ticks = recorded_ticks(mode) if first_recorded else default_ticks(mode)
+                        specs = method.options(mode)
+                        advanced = [label in getattr(method, "ADVANCED_OPTIONS", ())
+                                    for label, *_ in specs]
+                        options = [None] * len(specs)
+
+                        def option(i):
+                            options[i] = gr.Checkbox(label=specs[i][0], value=ticks[i],
+                                                     info=specs[i][1])
+
+                        for i in range(len(specs)):
+                            if not advanced[i]:
+                                option(i)
                         choices = [gr.Dropdown(list(names), value=next(iter(names)),
                                                label=label, info=info)
                                    for label, info, names in method.choices(mode)]
                         play_recorded = gr.Checkbox(
-                            label="Play recorded runs", value=True,
-                            visible=bool(recorded(mode, first)),
-                            info="This example has a recorded run: with the default settings, "
-                                 "Reconstruct plays it (~15 s, no GPU) instead of running it; "
-                                 "untick to run it live.")
-                        intermediate = gr.Checkbox(
-                            label="Show intermediate results", value=show_intermediate,
-                            info="The 3D view follows the steps as they come (voxel grids, "
-                                 "object previews, poses); off, it shows the inputs, then the "
-                                 "result, and the run skips the previews.")
-                        low_vram = gr.Dropdown(
-                            [("Auto (from the free GPU memory)", "auto"), ("On", "on"),
-                             ("Off", "off")],
-                            value="auto", label="Low-VRAM mode",
-                            info="Slower, to fit a 24 GB GPU (run_demo.py --low-vram).")
-                        extra = gr.Textbox(label="Extra Hydra overrides", value="", visible=dev,
-                                           placeholder="key=value …")
-                    run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
-                with gr.Column(scale=2):
+                            label="Play recorded runs", value=first_recorded,
+                            interactive=first_recorded, elem_classes=["play-recorded"],
+                            info="The example's recorded run, in ~15 s and without a GPU.")
+                        play_wanted = gr.State(True)   # the visitor's own tick, kept while grayed
+                        with gr.Accordion("Advanced", open=False, elem_classes=["advanced"]):
+                            for i in range(len(specs)):
+                                if advanced[i]:
+                                    option(i)
+                            intermediate = gr.Checkbox(
+                                label="Show intermediate results", value=show_intermediate,
+                                info="Each step in the 3D view as it comes.")
+                            low_vram = gr.Dropdown(
+                                [("Auto (from the free GPU memory)", "auto"), ("On", "on"),
+                                 ("Off", "off")],
+                                value="auto", label="Low-VRAM mode",
+                                info="Slower, to fit a 24 GB GPU.")
+                            extra = gr.Textbox(label="Extra Hydra overrides", value="",
+                                               visible=dev, placeholder="key=value …")
+                with gr.Column(scale=2, elem_classes=["view-column"]):
                     viewer = gr.HTML(gv.viewer_html(None, dev=dev), padding=False)
                     run_status = gr.Markdown("", elem_classes=["run-status"])
-                    tasks_view = gr.HTML("", padding=False)
+                    tasks_view = gr.HTML("", visible=False, padding=False)
                     with gr.Row(visible=dev):
                         toggle = gr.Checkbox(label="Show run details", value=dev, container=False)
                         viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.UI_DEFAULT,
                                                 container=False)
                         viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
                     table = gr.Markdown(visible=dev)
-                    files = gr.Files(label="Results", visible=False)
+                    files = gr.HTML(visible=False, padding=False)
                     log = gr.Textbox(label="Log", lines=20, max_lines=20, autoscroll=True,
                                      visible=dev)
                     toggle.change(lambda show: (gr.update(visible=show), gr.update(visible=show)),
                                   inputs=toggle, outputs=[table, log])
             run_outputs = [log, run_status, table, files, viewer, tasks_view]
 
-            gr.HTML('<div class="section-title">Example scenes '
+            gr.HTML('<div class="section-title">Scene gallery '
                     '<span>· click one to select it</span></div>', padding=False)
+            with gr.Column(elem_classes=["tile-panel"]):
+                add_open = gr.State(not staged)
 
-            @gr.render(inputs=[scene_list, selected])
-            def _grid(names, current):
-                cards = scene_cards(mode, names)
-                for row in range(0, len(cards), _CARD_COLS):
-                    with gr.Row():
-                        for card in cards[row:row + _CARD_COLS]:
+                @gr.render(inputs=[scene_list, selected, add_open])
+                def _grid(names, current, adding):
+                    with gr.Row(elem_classes=["scene-row"]):
+                        with gr.Column(scale=0, min_width=_CARD_PX, elem_classes=["scene-cell"]):
+                            add_card = gr.Button("+ Add your own", elem_classes=[
+                                "add-card", *(["selected"] if adding else [])])
+                        add_card.click(lambda shown: (not shown, gr.update(visible=not shown)),
+                                       inputs=add_open, outputs=[add_open, add_box], queue=False)
+                        for card in scene_cards(mode, names):
                             picked = ["selected"] if card["dir"] == current else []
-                            with gr.Column(scale=1, min_width=120):
+                            with gr.Column(scale=0, min_width=card["width"],
+                                           elem_classes=["scene-cell"]):
                                 thumb = gr.Image(value=card["thumb"], height=_CARD_PX,
-                                                 interactive=False, show_label=False,
+                                                 width=card["width"], interactive=False,
+                                                 label=_title(card["name"]),
                                                  show_download_button=False,
+                                                 show_share_button=False,
                                                  show_fullscreen_button=False, sources=[],
                                                  elem_classes=["scene-card", *picked])
-                                gr.Markdown(f"**{card['name']}**  \n"
-                                            f"{_count(card['views'], _view_noun(mode))}")
                             thumb.select(functools.partial(select_scene, mode, card["dir"]),
-                                         outputs=[selected, gallery, status, play_recorded])
-                        for _ in range(_CARD_COLS - len(cards[row:row + _CARD_COLS])):
-                            gr.Column(scale=1, min_width=120)   # a short last row keeps widths
+                                         outputs=[selected, gallery, status])
+
+            # "Add your own", opened by its card among the examples: what to upload and name
+            # beside a large view of SAM3's masks.
+            with gr.Column(visible=not staged) as add_box:
+                gr.HTML('<div class="section-title">Add your own</div>', padding=False)
+                with gr.Column(elem_classes=["add-panel"]):
+                    with gr.Row():
+                        with gr.Column(scale=2, min_width=280):
+                            if mode == "dynamic":
+                                upload = gr.File(
+                                    label="One video, or the frames of a clip (sorted by "
+                                          "filename)",
+                                    file_count="multiple",
+                                    file_types=[*_IMAGE_EXTS, *_VIDEO_EXTS],
+                                    type="filepath")
+                            elif mode != "image":
+                                upload = gr.File(
+                                    label="Views of one static scene (sorted by filename)",
+                                    file_count="multiple", file_types=[*_IMAGE_EXTS],
+                                    type="filepath")
+                            else:
+                                upload = gr.Image(label="Image", type="filepath", height=260)
+                            classes = gr.Textbox(
+                                label="What to reconstruct (comma-separated)", value="",
+                                placeholder="e.g. mug, plush toy",
+                                info="Name the objects, or click them on the image.")
+                            with gr.Column(visible=False) as click_tools:
+                                pt_note = gr.Markdown(_pt_summary([]), elem_classes=["pt-note"])
+                                with gr.Row():
+                                    point_kind = gr.Radio(
+                                        [("Adds (+)", "add"), ("Carves (−)", "carve"),
+                                         ("Removes an object", "remove")],
+                                        value="add", label="A click", scale=3)
+                                    obj_name = gr.Textbox(label="Name of a new clicked object",
+                                                          value="object", scale=1)
+                                with gr.Row():
+                                    next_btn = gr.Button("Next object", size="sm")
+                                    undo_btn = gr.Button("Undo", size="sm")
+                                    clear_btn = gr.Button("Clear clicks", size="sm")
+                            prep_btn = gr.Button("Add to scenes", variant="primary",
+                                                 interactive=False)   # until an upload is read
+                            added = gr.State(False)
+                        with gr.Column(scale=3, min_width=320, visible=False) as mask_view:
+                            gr.HTML('<div class="field-title">SAM3\'s masks as you prompt: '
+                                    'click to edit</div>', padding=False)
+                            canvas = gr.Image(show_label=False, type="numpy", interactive=False,
+                                              height=_CANVAS_PX, show_download_button=False,
+                                              show_share_button=False)
+                            live_note = gr.Markdown("", elem_classes=["live-note"])
+                            if mode != "image":
+                                gr.HTML(f'<div class="field-title">All {_view_noun(mode)}s: click '
+                                        'one to prompt on it</div>', padding=False)
+                            strip = gr.Gallery(
+                                show_label=False, visible=mode != "image", columns=_GRID_COLS,
+                                height=_GALLERY_PX, object_fit="contain", allow_preview=False,
+                                show_share_button=False, elem_classes=["strip"])
+                pts_state = gr.State([])        # the clicks (see "prompts by clicks")
+                frames_state = gr.State([])     # every view, at preview size
+                shown_state = gr.State([])      # every view with its last masks
+                view_state = gr.State(0)        # the view prompted on (the canvas)
 
         live = dict(fn=_with_session(live_masks, mode),
                     inputs=[frames_state, view_state, classes, pts_state],
@@ -1228,12 +1473,13 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
         def load_canvas(ups):
             frames = _upload_frames(ups)
+            shown = gr.update(visible=bool(frames))   # the click tools, once there is a view
             return (frames[0] if frames else None, frames, frames, frames, 0, [],
-                    _pt_summary([]), gr.update(interactive=bool(frames)))
+                    _pt_summary([]), gr.update(interactive=bool(frames)), shown, shown)
 
         upload.change(load_canvas, inputs=upload,
                       outputs=[canvas, strip, frames_state, shown_state, view_state, pts_state,
-                               pt_note, prep_btn]).then(**live)
+                               pt_note, prep_btn, click_tools, mask_view]).then(**live)
 
         def redraw(entries, shown, view):
             """The clicks at once, on the last masks (the new ones follow)."""
@@ -1266,17 +1512,26 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         **edit).then(**live)
 
         def after_add(ok):
-            """Once added: fold the panel and empty it, so the new scene, selected above, is
+            """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
             if not ok:
-                return (gr.skip(),) * 4
-            return gr.update(open=False), None, "", []
+                return (gr.skip(),) * 5
+            return False, gr.update(visible=False), None, "", []
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
                        outputs=[selected, scene_list, gallery, status, added]).success(
-            functools.partial(recorded_box, mode), inputs=selected, outputs=play_recorded).then(
-            after_add, inputs=added, outputs=[add_box, upload, classes, pts_state])
+            after_add, inputs=added, outputs=[add_open, add_box, upload, classes, pts_state])
+        # A newly selected scene sets its settings, and "Play recorded runs" follows both.
+        controls = [*options, *choices]
+        box = dict(fn=functools.partial(play_box, mode),
+                   inputs=[selected, play_wanted, extra, *controls], outputs=play_recorded,
+                   queue=False)
+        play_recorded.input(lambda on: on, inputs=play_recorded, outputs=play_wanted,
+                            queue=False)
+        selected.change(functools.partial(scene_settings, mode), inputs=selected,
+                        outputs=controls, queue=False).then(**box)
+        gr.on([c.change for c in (*controls, extra)], **box)
         return panel, dict(run=run_btn, stop=stop_btn, handler=_with_session(run, mode),
                            inputs=[selected, play_recorded, intermediate, low_vram, extra,
                                    *options,
@@ -1284,10 +1539,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                            outputs=run_outputs)
 
     first_mode = next(iter(modes))
-    with gr.Blocks(title=method.NAME, theme=gc.theme(), css=_CSS,
+    with gr.Blocks(title=method.NAME, theme=gc.theme(),
+                   css=_CSS + getattr(method, "BRAND_CSS", ""),
                    delete_cache=(CACHE_SECONDS // 4, CACHE_SECONDS)) as demo:
         demo.unload(forget)
-        with gc.header(method.TITLE):
+        with gc.header(method.TITLE, getattr(method, "BRAND", "")):
             buttons = [gr.Button(label, size="sm",
                                  variant="primary" if mode == first_mode else "secondary")
                        for mode, label in modes.items()]

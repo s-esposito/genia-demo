@@ -8,7 +8,8 @@ is what a run showed and when: its output as it arrived, every ``live_poses.json
 3D view moved the previews by, and each file the app reads (``KEEP``) with the time it
 appeared::
 
-    <replays>/<mode>/<scene>/timeline.json   # {"seconds", "returncode", "log", "poses", "files"}
+    <replays>/<mode>/<scene>/timeline.json   # {"key", "seconds", "returncode", "log", "poses",
+                                             #  "files"}
     <replays>/<mode>/<scene>/run/...         # those files, at their paths in the run dir
 
 ``record`` makes one from a live run; ``Replay.run`` writes it into a fresh run dir on the
@@ -23,6 +24,7 @@ from __future__ import annotations
 import concurrent.futures
 import fnmatch
 import functools
+import hashlib
 import json
 import os
 import shutil
@@ -55,13 +57,45 @@ POSES = "live_poses.json"
 SECONDS = 15.0
 
 
+def digest(files) -> str:
+    """A hash of ``files``' names and contents (a missing one counts as missing); kept per
+    file version, as the page asks for it on every change of a setting."""
+    stats = []
+    for path in map(Path, files):
+        try:
+            st = path.stat()
+            stats.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            stats.append((str(path), None, None))
+    return _digest(tuple(stats))
+
+
+@functools.lru_cache(maxsize=256)
+def _digest(stats) -> str:
+    h = hashlib.sha1()
+    for name, mtime, _ in stats:
+        path = Path(name)
+        data = path.read_bytes() if mtime is not None else None
+        h.update(f"{path.name}\0{-1 if data is None else len(data)}\0".encode())
+        h.update(data or b"")
+    return h.hexdigest()
+
+
+def matches(root: Path, key: dict) -> bool:
+    """Whether the recording ``root`` is of ``key``: the same scene inputs, run with the
+    same settings (``record``)."""
+    try:
+        return json.loads((root / "timeline.json").read_text()).get("key") == key
+    except (OSError, ValueError):
+        return False
+
+
 def recording(replays: Path, mode: str, scene: str) -> Path | None:
     """The recording of ``mode``/``scene`` under ``replays``, if there is one."""
     root = replays / mode / scene
     return root if (root / "timeline.json").is_file() else None
 
 
-@functools.lru_cache(maxsize=None)
 def write_index(replays: Path) -> dict:
     """Write ``replays``' :data:`INDEX` (every file under it, with its size), which
     :func:`published` reads where the folder is published; return that listing."""
@@ -71,6 +105,7 @@ def write_index(replays: Path) -> dict:
     return files
 
 
+@functools.lru_cache(maxsize=None)
 def published(base: str) -> dict:
     """The recordings published at ``base``, ``{relative path: size}``; empty when ``base`` is,
     or holds none, or cannot be reached (asked once per process)."""
@@ -122,54 +157,16 @@ def _kept(rel: str) -> bool:
     return any(fnmatch.fnmatch(rel, pattern) for pattern in KEEP)
 
 
-def _colmap_image_names(images_bin: Path) -> set[str]:
-    """The image names a COLMAP ``images.bin`` lists."""
-    import struct
-
-    names = set()
-    with open(images_bin, "rb") as fh:
-        for _ in range(struct.unpack("<Q", fh.read(8))[0]):
-            fh.read(4 + 8 * 7 + 4)   # image id, qvec, tvec, camera id
-            name = b""
-            while (c := fh.read(1)) != b"\0":
-                name += c
-            names.add(name.decode())
-            fh.read(24 * struct.unpack("<Q", fh.read(8))[0])   # its 2D points
-    return names
-
-
-def _unshown(run_dir: Path) -> set[str]:
-    """What ``KEEP`` matches that the 3D view never loads: of a clip's per-frame COLMAP
-    models, all but the first and the last (``viewer._first_and_last``), and the images only
-    they list."""
-    colmap = run_dir / "preprocessing" / "colmap"
-    models = sorted(d for d in (colmap / "sparse").glob("*") if d.is_dir())
-    if len(models) <= 2:
-        return set()
-    shown = {name for m in (models[0], models[-1]) if (m / "images.bin").is_file()
-             for name in _colmap_image_names(m / "images.bin")}
-    out = {f.relative_to(run_dir).as_posix() for m in models[1:-1] for f in m.iterdir()}
-    out |= {f.relative_to(run_dir).as_posix() for f in (colmap / "images").glob("*")
-            if f.name not in shown}
-    return out
-
-
 def trim(root: Path) -> int:
-    """Drop from the recording ``root`` what a recording no longer keeps (``KEEP``, and
-    ``_unshown``: an older recording's mesh, orbit video, a clip's middle COLMAP models),
-    files and timeline entries; the bytes freed."""
+    """Drop from the recording ``root`` what a recording no longer keeps (``KEEP``: an
+    older recording's mesh, orbit video), files and timeline entries; the bytes freed."""
     timeline = json.loads((root / "timeline.json").read_text())
-    unshown = _unshown(root / "run")
-
-    def keep(rel):
-        return _kept(rel) and rel not in unshown
-
     freed = 0
     for _, rel in timeline["files"]:
-        if not keep(rel) and (path := root / "run" / rel).is_file():
+        if not _kept(rel) and (path := root / "run" / rel).is_file():
             freed += path.stat().st_size
             path.unlink()
-    timeline["files"] = [f for f in timeline["files"] if keep(f[1])]
+    timeline["files"] = [f for f in timeline["files"] if _kept(f[1])]
     (root / "timeline.json").write_text(json.dumps(timeline))
     for d in sorted((root / "run").rglob("*"), reverse=True):   # folders left empty
         if d.is_dir() and not any(d.iterdir()):
@@ -177,8 +174,9 @@ def trim(root: Path) -> int:
     return freed
 
 
-def record(chunks, run_dir: Path, out: Path, returncode) -> None:
-    """Record the live run streaming ``chunks`` into ``run_dir``, as ``out``.
+def record(chunks, run_dir: Path, out: Path, returncode, key: dict) -> None:
+    """Record the live run streaming ``chunks`` into ``run_dir``, as ``out``, of ``key``
+    (the scene's inputs and the run's settings: only those play it, ``matches``).
 
     ``returncode()`` is the run's exit code once ``chunks`` is exhausted. The output and
     the live poses are timed as they arrive; the files by their modification times.
@@ -207,17 +205,17 @@ def record(chunks, run_dir: Path, out: Path, returncode) -> None:
     seconds = time.time() - t0
     if out.exists():
         shutil.rmtree(out)
-    files, unshown = [], _unshown(run_dir)
+    files = []
     for path in sorted(p for p in run_dir.rglob("*") if p.is_file()):
         rel = path.relative_to(run_dir).as_posix()
-        if _kept(rel) and rel not in unshown:
+        if _kept(rel):
             (out / "run" / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, out / "run" / rel)
             files.append((path.stat().st_mtime - t0, rel))
     # A sentinel last among files of the same instant: it says the others are complete.
     files.sort(key=lambda f: (f[0], f[1].endswith(".complete")))
     (out / "timeline.json").write_text(json.dumps({
-        "seconds": seconds, "returncode": returncode(),
+        "key": key, "seconds": seconds, "returncode": returncode(),
         "log": log, "poses": poses, "files": files}))
 
 

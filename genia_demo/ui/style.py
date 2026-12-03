@@ -8,7 +8,8 @@ changes. Each mode takes 3DView's theme of that name (``submodules/3DView/core/s
 ui/styles.ts``, ``body[data-viewer-theme=…]``), and the embedded 3D view follows the page
 (``viewer/index.html``): its viewport and panel colours, its accent, the frosted "liquid
 glass" rim of its panels (the ``--glass-*`` variables, copied verbatim), its pill toggles,
-its segmented control and its system font. Change them there first; this file follows.
+its segmented control and its system font. Change them there first; this file follows. Two
+differ on purpose: the accent is the blue of the method's logo, and the dark rims are fainter.
 
 Two parts: ``TOKENS``, Gradio theme tokens (where Gradio itself resolves a component's colours,
 so they reach components this file never names), each given for both modes, and ``CSS``, for
@@ -21,12 +22,13 @@ PALETTES = {
     "light": dict(
         viewport="#e8e8e9",                 # --vscode-editor-background: the 3D view's ground
         panel="rgba(255, 255, 255, 0.8)",   # --vscode-editorWidget-background at 80 %
+        view="#fafafa",                     # the 3D view: ``panel`` as it looks on the page
         text="#1e2436",                     # --vscode-foreground
         subdued="#5b6478",                  # --vscode-descriptionForeground
-        accent="#0052f5",                   # --vscode-focusBorder / --vscode-button-background
-        accent_hover="#1a64ff",             # --vscode-button-hoverBackground
+        accent="#1772d0",                   # --vscode-focusBorder / --vscode-button-background
+        accent_hover="#2b86e4",             # --vscode-button-hoverBackground
         accent_text="#ffffff",              # --vscode-button-foreground
-        accent_soft="rgba(0, 82, 245, 0.16)",
+        accent_soft="rgba(23, 114, 208, 0.16)",
         secondary="rgba(220, 221, 225, 0.7)",   # --vscode-button-secondaryBackground at 70 %
         secondary_hover="#cdced3",          # --vscode-button-secondaryHoverBackground
         input="#dcdde1",                    # --vscode-input-background
@@ -42,21 +44,22 @@ PALETTES = {
     "dark": dict(
         viewport="#1b1b1d",
         panel="rgba(36, 36, 39, 0.8)",      # #242427 at 80 %
+        view="#222225",
         text="#e1e1e1",
         subdued="#9aa0aa",
-        accent="#03d5ff",
-        accent_hover="#54e2ff",
-        accent_text="#06283b",
-        accent_soft="rgba(3, 213, 255, 0.16)",
+        accent="#4f9dff",
+        accent_hover="#7ab5ff",
+        accent_text="#06213f",
+        accent_soft="rgba(79, 157, 255, 0.16)",
         secondary="rgba(58, 61, 65, 0.7)",  # #3a3d41 at 70 %
         secondary_hover="#4a4e54",
         input="rgba(255, 255, 255, 0.14)",
-        rim="rgba(255, 255, 255, 0.55)",
+        rim="rgba(255, 255, 255, 0.14)",
         menu="#242427",
         menu_border="rgba(255, 255, 255, 0.16)",
         menu_selection="rgba(255, 255, 255, 0.09)",
         surface="rgba(255, 255, 255, 0.063)",
-        reflex_light=".5", reflex_dark="2",
+        reflex_light=".18", reflex_dark="2",
     ),
 }
 
@@ -241,6 +244,9 @@ CSS = """
 }
 .gradio-container input[type=checkbox]:checked { background: $ACCENT; background-image: none !important; }
 .gradio-container input[type=checkbox]:checked::before { translate: 11px 0; background: #fff; }
+/* A grayed-out toggle ("Play recorded runs" with nothing recorded to play). */
+.gradio-container label:has(> input[type=checkbox]:disabled) { opacity: .45; cursor: not-allowed; }
+.gradio-container .play-recorded:has(input:disabled) { opacity: .6; }
 
 /* The dropdown's list opens over the text below it, so it is opaque, like 3DView's menus. */
 .gradio-container ul.options {
@@ -254,13 +260,9 @@ CSS = """
 
 .run-status, .run-status p { text-align: center; }
 
-/* The running block's loops (ODE steps, iterations), one bar each, after 3DView's sliders. */
-.task-list { display: flex; flex-direction: column; gap: 8px; max-width: 560px;
-  margin: 2px auto 0; }
-.task-row { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; font-size: 12px;
-  color: $SUBDUED; }
-.task-count { font-variant-numeric: tabular-nums; }
-.task-track { grid-column: 1 / -1; height: 4px; border-radius: 99em; background: $INPUT;
+/* The run's progress, one bar, after 3DView's sliders. */
+.task-list { max-width: 560px; margin: 2px auto 0; }
+.task-track { height: 4px; border-radius: 99em; background: $INPUT;
   box-shadow: var(--glass-shadow-sm); overflow: hidden; }
 .task-fill { height: 100%; border-radius: 99em; background: $ACCENT; transition: width .3s ease; }
 
@@ -268,13 +270,19 @@ CSS = """
 .section-title { margin: 22px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: .7px;
   text-transform: uppercase; color: $SUBDUED; }
 .section-title span { font-weight: 400; letter-spacing: .2px; text-transform: none; }
+.section-title.first { margin-top: 0; }
+/* Its bare block keeps the panels' rounded, clipping box, whose corner cut the first letter. */
+.gradio-container .block:has(.section-title) { border-radius: 0 !important;
+  overflow: visible !important; }
+/* The 3D view's frame casts the panels' shadow, which its own bare block would clip. */
+.gradio-container .block:has(iframe.viewer3d) { overflow: visible !important; }
 /* The selected example: the accent rim 3DView gives a focused control. */
 .gradio-container .scene-card.selected { border-color: $ACCENT !important;
   box-shadow: 0 0 0 1px $ACCENT, var(--glass-shadow) !important; }
 
 /* The header: one of 3DView's glass panels, sticky over what scrolls under it. */
 .app-header {
-  position: sticky; top: 8px; z-index: 5;
+  position: sticky; top: 8px; z-index: 100;
   display: flex; align-items: center; gap: 12px; margin: 4px 0 18px; padding: 9px 12px 9px 16px;
   border-radius: 12px; border: 1px solid $RIM;
   background: $PANEL; backdrop-filter: blur(12px) saturate(1.3);
@@ -287,7 +295,8 @@ CSS = """
 .app-header-brand { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
 /* Header layout: Gradio stretches every block in a row (`.block {width: 100%}` and
    `.row > * {flex-grow: 1 !important}`), so both are undone for the header's halves. */
-.gradio-container .app-header { flex-wrap: nowrap !important; }
+/* One line where both fit; else the modes wrap under the title. */
+.gradio-container .app-header { flex-wrap: wrap !important; row-gap: 8px; }
 .gradio-container .app-header > *, .gradio-container .app-header .app-header-nav,
 .gradio-container .app-header-nav > * { width: auto !important; min-width: 0 !important; }
 .gradio-container .app-header > * { flex: 0 1 auto !important; }
@@ -308,6 +317,19 @@ CSS = """
   background: color-mix(in srgb, $TEXT 16%, transparent); color: $ACCENT;
   box-shadow: var(--glass-shadow-sm);
 }
+
+/* On a phone the title wraps and the header scrolls away. (Inside @media, Gradio keeps only
+   its own prefixed copy of a rule: a selector must not name .gradio-container.) */
+@media (max-width: 720px) {
+  div.app-header.app-header { position: static; }
+  .app-header .app-header-title { white-space: normal; }
+  div.app-header.app-header .app-header-nav { margin-left: 0 !important; max-width: 100%; }
+  div.app-header .app-header-nav button { padding: 5px 11px; }
+}
+
+/* Gradio's container hides its overflow, which would make it, not the window, what the
+   sticky header, 3D view and Run button stick in: "clip" cuts the same without that. */
+.gradio-container { overflow: clip !important; }
 
 /* Scrollbars as 3DView's: a thin pill toned with the text colour, on no track. */
 html { scrollbar-width: thin;
