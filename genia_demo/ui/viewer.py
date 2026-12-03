@@ -494,8 +494,10 @@ _FRAME = ("border:1px solid var(--block-border-color);border-radius:12px;"
           "box-shadow:var(--glass-shadow);background:var(--demo-view)")
 
 
-#: The 3D view fills the window under the header, leaving a line for the status.
-VIEW_HEIGHT = "max(460px, calc(100vh - 150px))"
+#: The 3D view fills the window under the header, leaving a line for the status, up to a cap:
+#: on a Hugging Face Space the page is an iframe grown to fit its content, so ``100vh`` grows
+#: with the view and, uncapped, would never stop.
+VIEW_HEIGHT = "clamp(460px, calc(100vh - 150px), 760px)"
 
 
 def viewer_html(run_dir: Path | None, height: str = VIEW_HEIGHT, dev: bool = False) -> str:
