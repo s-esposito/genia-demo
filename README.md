@@ -73,6 +73,7 @@ several methods share one Python environment. The warm worker is a child process
 |------|---------------------------|
 | `ROOT` | The method's repository root. Example scenes are read from `ROOT/demo/data`, the 3D view's bundle from `ROOT/submodules/3DView/demo/dist` (or `DEMO_VIEWER_DIST`). The default work dir is `ROOT/results/demo_app`. Runs start in `ROOT` |
 | `NAME`, `TITLE` | Page title and header |
+| `VERSION` | Optional. Shown in the footer as `<NAME> demo <VERSION>`, to tell which version a host runs |
 | `MODES`, `DEV_MODES` | Settings offered, `{mode: header label}` (`DEV_MODES` only with `--dev`). Mode names are `image`, `multiview` and `dynamic`: the upload widgets depend on them |
 | `CLIP_FRAMES` | Frames an uploaded video is sampled to, in `dynamic` |
 | `options(mode)` | Checkboxes: `(label, info, args if ticked, args if not)` |

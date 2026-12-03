@@ -1306,7 +1306,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             button.click(functools.partial(switch, mode), outputs=panels + buttons, queue=False)
         for _, w in built:
             gc.wire_run(**w, halt=halt, lock=buttons)
-        gc.credits()
+        gc.credits(f"{method.NAME} demo {method.VERSION}" if getattr(method, "VERSION", "")
+                   else "")
     return demo
 
 

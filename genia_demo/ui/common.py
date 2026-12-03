@@ -57,14 +57,16 @@ def header(title: str):
             yield
 
 
-def credits():
-    """The footer: what happens to a visitor's data, and the 3D view's credit (the look the
-    page takes from it is 3DView's too)."""
+def credits(version: str = ""):
+    """The footer: what happens to a visitor's data, the 3D view's credit (the look the page
+    takes from it is 3DView's too) and, when given, the demo's ``version`` (e.g. "GenIA demo
+    1.0.0"), which tells a hosted copy's version apart."""
     return gr.HTML('<div class="app-credits">Your uploads and results are yours alone and '
                    'temporary: deleted when you close the page, or at the latest ~75 min after '
                    'your last use, and never recorded.<br>3D view and look: '
                    '<a href="https://github.com/'
-                   's-esposito/3DView" target="_blank" rel="noopener noreferrer">3DView</a></div>',
+                   's-esposito/3DView" target="_blank" rel="noopener noreferrer">3DView</a>'
+                   + (f' · {html.escape(version)}' if version else '') + '</div>',
                    padding=False)
 
 
