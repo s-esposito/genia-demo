@@ -121,6 +121,8 @@
         const VOXEL_GRID_LABEL = "voxel grid";
         const POSE_CUBES_LABEL = "pose cubes";
         const FINAL_OBJECTS_LABEL = "objects";
+        // Loaded hidden: one click in the Scene list away, but not in the first view.
+        const HIDDEN_LABELS = new Set(["background", POSE_CUBES_LABEL]);
 
         const posted = new Set();
         let voxelGridId = null;   // the voxel-grid item now in the scene
@@ -172,6 +174,9 @@
                   placed.clear();
                 }
                 send(msg);
+                if (HIDDEN_LABELS.has(msg.label)) {
+                  send({ type: "setItemVisible", id: msg.id, visible: false });
+                }
                 if (msg.id === voxelGridId && hideVoxelGrid) {
                   send({ type: "setItemVisible", id: msg.id, visible: false });
                 }

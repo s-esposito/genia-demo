@@ -272,6 +272,7 @@ def _splat_sources(gaussians: Path, complete: bool) -> list[dict]:
     may only be announced when it can no longer grow.
     """
     out = []
+    # "background": the page loads it hidden (viewer/index.html HIDDEN_LABELS)
     for stem, label in (("world", "objects"), ("background", "background")):
         if per_frame := (_plys(gaussians / stem, "*") if complete else []):
             out.append(_temporal_source(per_frame, label))

@@ -9,7 +9,7 @@
     python demo/app.py --share            # also a public Gradio link
     python demo/app.py --work-dir DIR     # sessions and recordings (default: results/demo_app)
     python demo/app.py --in-process       # the method in this process (ZeroGPU), no worker
-    python demo/app.py --no-intermediate  # the 3D view: the inputs, then the result (a run option)
+    python demo/app.py --intermediate     # "Show intermediate results" ticked (a run option)
 
 This package names no method. The one it runs is the host's ``demo/method.py``, imported as
 ``method`` (the README lists what it reads there): its modes (``run_demo.py`` settings), run
@@ -856,7 +856,7 @@ def new_runner(roomy: bool, in_process: bool = False):
 
 
 def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
-               show_intermediate: bool = True) -> gr.Blocks:
+               show_intermediate: bool = False) -> gr.Blocks:
     """``dev`` adds the step table, the log and the run's files (and toggles to hide them);
     ``in_process`` runs the method in this process (ZeroGPU), not in a worker process.
     ``method.DEV_MODES`` are offered with ``dev``. ``show_intermediate``: the "Show
@@ -1578,16 +1578,16 @@ def main():
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--share", action="store_true")
-    parser.add_argument("--no-intermediate", action="store_true",
-                        help="untick 'Show intermediate results' by default: the 3D view "
-                             "shows the inputs, then the result")
+    parser.add_argument("--intermediate", action="store_true",
+                        help="tick 'Show intermediate results' by default: the 3D view follows "
+                             "each step (unticked: the inputs, then the result)")
     parser.add_argument("--in-process", action="store_true",
                         help="run the method in this process, not a worker (ZeroGPU)")
     args = parser.parse_args()
     work_dir = Path(args.work_dir).resolve()
     # No limit: the GPU's work takes turns by itself (``run_slots``, ``seg_lock``).
     build_demo(work_dir, dev=args.dev, in_process=args.in_process,
-               show_intermediate=not args.no_intermediate).queue(
+               show_intermediate=args.intermediate).queue(
         default_concurrency_limit=None).launch(
         server_name=args.host, server_port=args.port, share=args.share,
         allowed_paths=[str(work_dir), str(gv.VIEWER_PAGE.parent), gv.bundle_root()])
