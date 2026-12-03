@@ -378,35 +378,43 @@ def _upload_frames(uploads) -> list:
 
 # --- prompts by clicks: a plain list of entries, the last one being clicked ---------------
 # An object: {"name", "view", "points" (relative x, y on that view), "labels" (1 adds, 0
-# carves)}. A removal: {"remove": True, "view", "points": [one point], "labels": []}, which
-# drops the object (found by name, or clicked) covering that point.
+# carves), "target"}: ``target`` None for a new object, else ``[view, x, y]``, a point inside
+# the found object the clicks refine. A removal: {"remove": True, "view", "points": [one
+# point], "labels": []}, which drops the object covering that point.
 
 def _copy(entries):
     return [dict(e, points=list(e["points"]), labels=list(e["labels"])) for e in entries or []]
 
 
-def _pt_add(entries, rel_xy, kind: str, name: str, view: int):
-    """``entries`` with a click of ``kind`` ("add", "carve", "remove") at ``rel_xy`` on ``view``:
-    a removal is an entry of its own; a point joins the object being clicked, or starts one
-    when that object is on another view."""
+def _pt_add(entries, rel_xy, kind: str, name: str, view: int, target):
+    """``entries`` with a click of ``kind`` ("add", "carve") at ``rel_xy`` on ``view``, for
+    ``target`` (None: the new object being clicked). It joins the last entry when that one is
+    for the same object on the same view, else starts one."""
     entries = _copy(entries)
-    point = [float(rel_xy[0]), float(rel_xy[1])]
-    if kind == "remove":
-        return entries + [{"remove": True, "view": view, "points": [point], "labels": []}]
     last = entries[-1] if entries else None
-    if last is None or last.get("remove") or (last["points"] and last["view"] != view):
-        entries.append({"name": name or "object", "view": view, "points": [], "labels": []})
+    if (last is None or last.get("remove") or last.get("target") != target
+            or (last["points"] and last["view"] != view)):
+        entries.append({"name": name or "object", "view": view, "points": [], "labels": [],
+                        "target": target})
     entries[-1]["view"] = view
-    entries[-1]["points"].append(point)
+    entries[-1]["points"].append([float(rel_xy[0]), float(rel_xy[1])])
     entries[-1]["labels"].append(1 if kind == "add" else 0)
     return entries
 
 
-def _pt_next_object(entries, name: str, view: int):
+def _pt_new_object(entries, name: str, view: int):
+    """``entries`` with an empty new object last, which the next clicks build."""
     entries = _copy(entries)
-    if entries and not entries[-1].get("remove") and not entries[-1]["points"]:
+    last = entries[-1] if entries else None
+    if last and not last.get("remove") and not last["points"] and last.get("target") is None:
         return entries
-    return entries + [{"name": name or "object", "view": view, "points": [], "labels": []}]
+    return entries + [{"name": name or "object", "view": view, "points": [], "labels": [],
+                       "target": None}]
+
+
+def _pt_remove(entries, target):
+    return _copy(entries) + [{"remove": True, "view": target[0], "points": [target[1:]],
+                              "labels": []}]
 
 
 def _pt_undo(entries):
@@ -423,8 +431,10 @@ def _pt_undo(entries):
 
 
 def _clicked(entries):
-    """The clicked objects that can be segmented (at least one point that adds)."""
-    return [e for e in entries or [] if not e.get("remove") and 1 in e["labels"]]
+    """The clicks that change a segmentation: a new object's adding ones, any of a found
+    object's."""
+    return [e for e in entries or [] if not e.get("remove") and e["points"]
+            and (e.get("target") or 1 in e["labels"])]
 
 
 def _removed(entries):
@@ -432,36 +442,79 @@ def _removed(entries):
     return [(e["view"], *e["points"][0]) for e in entries or [] if e.get("remove")]
 
 
-def _pt_summary(entries) -> str:
-    objects = [e for e in entries or [] if not e.get("remove") and e["points"]]
-    removed = len(_removed(entries))
-    if not objects and not removed:
-        return ("_Name the objects above, or click them here: **Adds** grows an object (or "
-                "starts one), **Carves** cuts from it, **Removes** drops a found object._")
-    parts = [f"**{i}. {o['name']}** — {sum(o['labels'])}+ / "
-             f"{len(o['labels']) - sum(o['labels'])}−" for i, o in enumerate(objects, start=1)]
-    return " · ".join(parts + ([f"{removed} removed"] if removed else []))
+def _object_at(ids, point) -> int:
+    """The object id under ``point`` ``[view, x, y]`` (relative), or 0."""
+    if not ids or point is None or point[0] >= len(ids):
+        return 0
+    m = np.asarray(ids[point[0]])
+    h, w = m.shape
+    return int(m[min(int(point[2] * h), h - 1), min(int(point[1] * w), w - 1)])
 
 
-def _pt_draw(base, entries, view: int = 0):
-    """``base`` with ``view``'s clicks marked: filled to add, ringed to carve, a cross to
-    remove."""
+def _inside(ids, obj_id: int, view: int):
+    """``[view, x, y]``: the point deepest inside ``obj_id`` on ``view``, or on the first view
+    that shows it; None if none does."""
+    from scipy.ndimage import distance_transform_edt
+    for v in [view, *range(len(ids))]:
+        m = np.asarray(ids[v]) == obj_id
+        if m.any():
+            d = distance_transform_edt(np.pad(m, 1))[1:-1, 1:-1]
+            y, x = np.unravel_index(np.argmax(d), d.shape)
+            return [v, (x + 0.5) / m.shape[1], (y + 0.5) / m.shape[0]]
+    return None
+
+
+def _object_name(index, obj_id: int) -> str:
+    c = (index or {}).get(str(obj_id), {})
+    name = c.get("class", f"object {obj_id}")
+    same = sum(o.get("class") == name for o in (index or {}).values())
+    return f"{name} {c.get('instance', 1)}" if same > 1 else name
+
+
+def _targets(ids, index, target, name, entries):
+    """``(target, selector, status, name box, Remove)`` for the clicks' target: the found
+    objects to pick from, the one the clicks edit (None: a new object), and a line saying so.
+    A new object, once found, becomes the target, which "+ New object" leaves for another."""
+    last = entries[-1] if entries else None
+    if (target is None and last and not last.get("remove") and last.get("target") is None
+            and 1 in last["labels"]):
+        point = [last["view"], *last["points"][last["labels"].index(1)]]
+        if _object_at(ids, point):
+            target = point
+    found = sorted({int(i) for m in ids or [] for i in np.unique(m) if i})
+    picked = _object_at(ids, target)
+    choices = [(_object_name(index, i), str(i)) for i in found]
+    if picked:
+        note = (f"Clicks refine **{html.escape(_object_name(index, picked))}**: add (+) or "
+                "carve (−) parts of it, anywhere.")
+    else:
+        note = ("Clicks make a **new object**" + (f", “{html.escape(name)}”" if name else "")
+                + (": or click a found object to refine it." if found else "."))
+    return (target, gr.update(choices=choices, value=str(picked) if picked else None,
+                              visible=bool(found)), note,
+            gr.update(visible=not picked), gr.update(visible=bool(picked)))
+
+
+def _pt_draw(base, entries, view: int = 0, selected=None):
+    """``base`` with ``view``'s clicks marked (filled to add, ringed to carve) and the outline
+    of ``selected`` (a mask of the object the clicks refine) in white."""
     if base is None:
         return None
-    im = Image.fromarray(np.asarray(base)).convert("RGB")
+    base = np.asarray(base)
+    if selected is not None and np.shape(selected) == base.shape[:2] and np.any(selected):
+        base = base.copy()
+        base[_instance_borders(np.asarray(selected, np.uint8), _CANVAS_PX)] = 255
+    im = Image.fromarray(base).convert("RGB")
     draw = ImageDraw.Draw(im)
     r = max(3, round(min(im.size) * _MARKER_FRAC))
     w = max(2, r // 3)
     for e in entries or []:
         if e["view"] != view:
             continue
-        labels = e["labels"] or [None] * len(e["points"])   # a removal's point has none
-        for (rx, ry), label in zip(e["points"], labels, strict=True):
+        if e.get("remove"):
+            continue
+        for (rx, ry), label in zip(e["points"], e["labels"], strict=True):
             x, y = rx * im.width, ry * im.height
-            if e.get("remove"):
-                for dx in (-r, r):
-                    draw.line((x - dx, y - r, x + dx, y + r), fill=_NEGATIVE_RGB, width=w + 1)
-                continue
             colour = _POSITIVE_RGB if label == 1 else _NEGATIVE_RGB
             draw.ellipse((x - r, y - r, x + r, y + r), fill=colour if label == 1 else None,
                          outline=(255, 255, 255) if label == 1 else colour, width=w)
@@ -498,13 +551,12 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
     """Instance-id masks (one per view) and the ``classes.json`` index.
 
     ``names``: open-vocabulary prompts on the first view, each finding every instance it
-    matches. ``entries``: the clicks (see "prompts by clicks"). A clicked object whose first
-    click lands on an object already found edits it, click by click: SAM3 finds the
-    part under each click on every view, which an adding click joins to the object (taking
-    only background) and a carving one cuts out of it. (SAM3 would re-segment a found
-    object from the clicks alone: one click shrank a statue to the part under it.) Any other
-    clicked object with an adding click is one more, from all its clicks. Then every object
-    covering a removal click is dropped.
+    matches. ``entries``: the clicks (see "prompts by clicks"). A new clicked object with an
+    adding click is one more, from all its clicks. The clicks refining a found object (named,
+    or clicked) edit it one by one: SAM3 finds the part under each click on every view, which
+    an adding click joins to the object (taking only background) and a carving one cuts out
+    of it. (SAM3 would re-segment a found object from the clicks alone: one click shrank a
+    statue to the part under it.) Then every object covering a removal click is dropped.
     """
     masks = [np.zeros(shape, np.uint8) for _ in range(n_frames)]
     classes = {}
@@ -531,15 +583,8 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
             new_id = add_class(name)
             for f, part in parts(found, sam_id).items():
                 masks[f][part] = new_id
-    edits, new = [], []   # (object, the found object it edits), and the other objects
-    for o in entries or []:
-        if o.get("remove") or not o["points"]:
-            continue
-        if target := at(o["view"], o["points"][0]):
-            edits += [(o["view"], point, label, target)
-                      for point, label in zip(o["points"], o["labels"], strict=True)]
-        elif 1 in o["labels"]:
-            new.append(o)
+    clicked = [o for o in entries or [] if not o.get("remove") and o["points"]]
+    new = [o for o in clicked if o.get("target") is None and 1 in o["labels"]]
     if new:
         found = session([dict(frame_index=o["view"], points=o["points"], point_labels=o["labels"],
                               obj_id=j, rel_coordinates=True)
@@ -548,6 +593,10 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
             new_id = add_class(o["name"])
             for f, part in parts(found, j).items():
                 masks[f][part] = new_id
+    edits = [(o["view"], point, label, target)   # each click of a found object it refines
+             for o in clicked if o.get("target") and (target := at(o["target"][0],
+                                                                    o["target"][1:]))
+             for point, label in zip(o["points"], o["labels"], strict=True)]
     if edits:   # the part under each click: its own object, from that one click
         found = session([dict(frame_index=view, points=[point], point_labels=[1], obj_id=k,
                               rel_coordinates=True)
@@ -773,6 +822,15 @@ def _downloads(files) -> str:
     return f'<div class="section-title">Results</div><div class="downloads">{buttons}</div>'
 
 
+def _object_count(mode: str, scene_dir) -> int:
+    """How many objects a staged scene's index names."""
+    _, index_path = _scene_pairs(mode, scene_dir)
+    try:
+        return len(json.loads(index_path.read_text()))
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
 def _title(scene: str) -> str:
     """A scene folder's name as the page shows it: ``lab_duo`` -> "Lab duo"."""
     return "Your upload" if scene.startswith("upload_") else scene.replace("_", " ").capitalize()
@@ -995,43 +1053,43 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         scene_dir = str(stage(session_dir(session) / "data", mode, scene, views, masks, index))
         yield scene_dir, scene_list + [scene_dir], *describe(mode, scene_dir), True
 
-    def live_masks(mode, frames, session, view, classes, entries):
-        """``(prompt view, every view, overlays, status)``: SAM3's masks for the prompt as it
+    def live_masks(mode, frames, session, view, classes, entries, target):
+        """``(prompt view, every view, overlays, status, id masks, index)``: SAM3's masks for the prompt as it
         stands (names and clicks), on every view at preview size, as "Add to scenes" will
         find them; the prompt view with its clicks; the overlays kept, so switching views
         shows them without SAM3; and a line saying what was found (or why nothing shows).
         Only a visitor's newest request runs: it waits for SAM3 as long as needed (saying so
         after a few seconds: a run holds the GPU), an older one drops out when a newer one
-        comes."""
+        comes. The prompt view outlines the object the clicks refine (``target``)."""
         if not frames:
-            yield gr.skip(), gr.skip(), gr.skip(), ""
+            yield gr.skip(), gr.skip(), gr.skip(), "", [], {}
             return
         names = _names(classes)
         if len({np.shape(f) for f in frames}) > 1:
             yield (_pt_draw(frames[view], entries, view), frames, frames,
-                   f"Error: the {_view_noun(mode)}s differ in size: SAM3 needs them equal.")
+                   f"Error: the {_view_noun(mode)}s differ in size: SAM3 needs them equal.", [], {})
             return
         if not names and not _clicked(entries):
             yield (_pt_draw(frames[view], entries, view), frames, frames,
-                   "Name the objects, or click them, to see SAM3's masks here.")
+                   "Name the objects, or click them, to see SAM3's masks here.", [], {})
             return
         live_latest[session] = token = object()
         first = getattr(segmenter, "proc", True) is None   # SAM3 not started yet (worker app)
         yield gr.skip(), gr.skip(), gr.skip(), ("Loading SAM3 (the first time, ~20 s)…"
-                                                if first else "Updating…")
+                                                if first else "Updating…"), gr.skip(), gr.skip()
         waited = 0
         while not seg_lock.acquire(timeout=1):   # each second: a newer request, or a page gone
             if live_latest.get(session) is not token:
-                yield gr.skip(), gr.skip(), gr.skip(), gr.skip()
+                yield (gr.skip(),) * 6
                 return
             waited += 1
             if waited == 10:
                 yield (gr.skip(), gr.skip(), gr.skip(),
-                       "Waiting for the GPU (another run is using it)…")
+                       "Waiting for the GPU (another run is using it)…", gr.skip(), gr.skip())
         masks = index = error = None
         try:
             if live_latest.get(session) is not token:   # a newer request follows
-                yield gr.skip(), gr.skip(), gr.skip(), gr.skip()
+                yield (gr.skip(),) * 6
                 return
             live_dir = session_dir(session) / "sam3" / "live"
             shutil.rmtree(live_dir, ignore_errors=True)   # a previous upload's views
@@ -1050,7 +1108,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         note = (f"Error: {error}" if error else _legend(masks, index) if found
                 else f"Nothing found for “{html.escape(', '.join(names))}”." if names
                 else "Nothing found at the clicks.")
-        yield _pt_draw(shown[view], entries, view), shown, shown, note
+        ids = [np.asarray(m, np.uint8) for m in masks] if found else []
+        selected = (ids[view] == picked) if (picked := _object_at(ids, target)) else None
+        yield (_pt_draw(shown[view], entries, view, selected), shown, shown, note, ids,
+               index if found else {})
 
     def recorded(mode, scene_dir):
         """Whether a bundled example scene has a recording of its inputs as they are: here,
@@ -1188,7 +1249,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             try:
                 yield from stream(run_dir, source(),
                                   lambda: (stage and stage.returncode) or job.returncode,
-                                  abandon=stop, intermediate=intermediate)
+                                  abandon=stop, intermediate=intermediate,
+                                  objects=_object_count(mode, scene_dir))
             finally:
                 running.pop(session, None)
                 runner.start()     # warm again for the next click (a no-op if it still is)
@@ -1221,15 +1283,18 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         try:
             yield from stream(new_run_dir(session, scene_dir, "replay_"),
                               playback.run, lambda: playback.returncode, abandon=playback.stop,
-                              done_status=note, intermediate=intermediate)
+                              done_status=note, intermediate=intermediate,
+                              objects=_object_count(mode, scene_dir))
         finally:
             replaying.pop((session, mode), None)
 
-    def stream(run_dir, source, returncode, abandon, done_status=None, intermediate=True):
+    def stream(run_dir, source, returncode, abandon, done_status=None, intermediate=True,
+               objects=0):
         """Follow one run in ``run_dir``: ``source``'s raw output (or ``source(run_dir)``'s,
         a replay writing the run dir itself) into ``[log, status, table, files, viewer,
         task bars]``, once a second. ``abandon`` ends the run if the page goes away;
-        ``done_status`` replaces the status line once it ended successfully."""
+        ``done_status`` replaces the status line once it ended successfully; ``objects``,
+        the scene's count, measures a block that works object by object."""
         chunks: queue.Queue = queue.Queue()
 
         def read():   # one line per item, ending kept: tqdm's "\r" means it is overwritten
@@ -1252,6 +1317,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         threading.Thread(target=read, daemon=True).start()
         lines, overwrite, log, ended, t0 = [], False, "", False, time.time()
         tasks = {}   # the running block's reported loops: {task: (n, total, stopped)}
+        done = 0.0   # the bar never goes back (a block's next loop may start lower)
         viewer = gv.viewer_html(run_dir, dev=dev)   # emitted once; content arrives by manifest
         try:
             while True:
@@ -1283,6 +1349,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     overwrite = chunk.endswith("\r")
                 rc = returncode() if ended else None
                 gv.write_manifest(run_dir, done=ended, intermediate=intermediate)
+                done = max(done, gc.run_progress(run_dir, log, tasks, method.STEPS, objects))
                 status = gc.status_text(ended, rc, log, time.time() - t0, method.PHASES, run_dir,
                                         method.STEPS, getattr(method, "STEP_LABELS", None))
                 if done_status and ended and rc == 0:
@@ -1298,8 +1365,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                        gc.block_progress(run_dir, log, method.NAME, method.STEPS),
                        gr.update(value=_downloads(files) if files else "",
                                  visible=bool(files)), viewer,
-                       gr.update(value="" if ended else
-                                 gc.progress_bar(run_dir, log, tasks, method.STEPS),
+                       gr.update(value="" if ended else gc.progress_bar(done),
                                  visible=not ended))
                 viewer = gr.skip()
                 if ended:
@@ -1432,16 +1498,20 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 placeholder="e.g. mug, plush toy",
                                 info="Name the objects, or click them on the image.")
                             with gr.Column(visible=False) as click_tools:
-                                pt_note = gr.Markdown(_pt_summary([]), elem_classes=["pt-note"])
+                                target_pick = gr.Radio(
+                                    [], value=None, label="Clicks edit", visible=False,
+                                    info="Or click an object on the image.")
+                                pt_note = gr.Markdown("", elem_classes=["pt-note"])
                                 with gr.Row():
                                     point_kind = gr.Radio(
-                                        [("Adds (+)", "add"), ("Carves (−)", "carve"),
-                                         ("Removes an object", "remove")],
-                                        value="add", label="A click", scale=3)
-                                    obj_name = gr.Textbox(label="Name of a new clicked object",
+                                        [("Add (+)", "add"), ("Carve (−)", "carve")],
+                                        value="add", label="A click", scale=2)
+                                    obj_name = gr.Textbox(label="New object's name",
                                                           value="object", scale=1)
                                 with gr.Row():
-                                    next_btn = gr.Button("Next object", size="sm")
+                                    new_btn = gr.Button("+ New object", size="sm")
+                                    remove_btn = gr.Button("Remove object", size="sm",
+                                                           visible=False)
                                     undo_btn = gr.Button("Undo", size="sm")
                                     clear_btn = gr.Button("Clear clicks", size="sm")
                             prep_btn = gr.Button("Add to scenes", variant="primary",
@@ -1452,7 +1522,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                     'click to edit</div>', padding=False)
                             canvas = gr.Image(show_label=False, type="numpy", interactive=False,
                                               height=_CANVAS_PX, show_download_button=False,
-                                              show_share_button=False)
+                                              show_share_button=False,
+                                              elem_classes=["mask-canvas"])
                             live_note = gr.Markdown("", elem_classes=["live-note"])
                             if mode != "image":
                                 gr.HTML(f'<div class="field-title">All {_view_noun(mode)}s: click '
@@ -1465,63 +1536,93 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 frames_state = gr.State([])     # every view, at preview size
                 shown_state = gr.State([])      # every view with its last masks
                 view_state = gr.State(0)        # the view prompted on (the canvas)
+                ids_state = gr.State([])        # every view's object ids, from the last masks
+                index_state = gr.State({})      # their names
+                target_state = gr.State(None)   # [view, x, y] in the object clicks refine
 
         live = dict(fn=_with_session(live_masks, mode),
-                    inputs=[frames_state, view_state, classes, pts_state],
-                    outputs=[canvas, strip, shown_state, live_note])
-        classes.input(**live, trigger_mode="always_last")
+                    inputs=[frames_state, view_state, classes, pts_state, target_state],
+                    outputs=[canvas, strip, shown_state, live_note, ids_state, index_state])
+        targets = dict(fn=_targets,
+                       inputs=[ids_state, index_state, target_state, obj_name, pts_state],
+                       outputs=[target_state, target_pick, pt_note, obj_name, remove_btn])
+        classes.input(**live, trigger_mode="always_last").then(**targets)
 
         def load_canvas(ups):
             frames = _upload_frames(ups)
             shown = gr.update(visible=bool(frames))   # the click tools, once there is a view
-            return (frames[0] if frames else None, frames, frames, frames, 0, [],
-                    _pt_summary([]), gr.update(interactive=bool(frames)), shown, shown)
+            return (frames[0] if frames else None, frames, frames, frames, 0, [], [], {}, None,
+                    gr.update(interactive=bool(frames)), shown, shown)
 
         upload.change(load_canvas, inputs=upload,
                       outputs=[canvas, strip, frames_state, shown_state, view_state, pts_state,
-                               pt_note, prep_btn, click_tools, mask_view]).then(**live)
+                               ids_state, index_state, target_state, prep_btn, click_tools,
+                               mask_view]).then(**live).then(**targets)
 
-        def redraw(entries, shown, view):
+        def redraw(entries, shown, view, ids, target):
             """The clicks at once, on the last masks (the new ones follow)."""
             base = shown[view] if shown and view < len(shown) else None
-            return _pt_draw(base, entries, view), entries, _pt_summary(entries)
+            picked = _object_at(ids, target)
+            selected = (np.asarray(ids[view]) == picked) if picked and view < len(ids) else None
+            return _pt_draw(base, entries, view, selected), entries, target
 
         # Every click counts (Gradio would drop one made while the last is pending), and they
         # apply one at a time (two at once would both add to the same list).
-        edit = dict(outputs=[canvas, pts_state, pt_note], trigger_mode="multiple",
+        edit = dict(outputs=[canvas, pts_state, target_state], trigger_mode="multiple",
                     concurrency_limit=1)
+        state = [shown_state, view_state, ids_state]
 
-        def click(entries, shown, view, kind, name, evt: gr.SelectData):
+        def click(entries, shown, view, ids, target, kind, name, evt: gr.SelectData):
+            """A click on the prompt view: on a found object while making a new one, it
+            selects that object (and refines it); otherwise it is the target's."""
             if not shown:
                 return gr.skip(), gr.skip(), gr.skip()
             h, w = np.shape(shown[view])[:2]
-            return redraw(_pt_add(entries, (evt.index[0] / w, evt.index[1] / h), kind, name,
-                                  view), shown, view)
+            point = [view, (evt.index[0] + 0.5) / w, (evt.index[1] + 0.5) / h]
+            if target is None and _object_at(ids, point):
+                target = point
+            return redraw(_pt_add(entries, point[1:], kind, name, view, target), shown, view,
+                          ids, target)
 
-        def pick_view(shown, entries, evt: gr.SelectData):
-            return evt.index, _pt_draw(shown[evt.index], entries, evt.index)
+        def pick_target(choice, entries, shown, view, ids):
+            """The selector: a found object (its deepest point)."""
+            if not choice:
+                return gr.skip(), gr.skip(), gr.skip()
+            return redraw(entries, shown, view, ids, _inside(ids, int(choice), view))
 
-        canvas.select(click, inputs=[pts_state, shown_state, view_state, point_kind, obj_name],
-                      **edit).then(**live)
-        strip.select(pick_view, inputs=[shown_state, pts_state], outputs=[view_state, canvas])
-        next_btn.click(lambda e, sh, v, n: redraw(_pt_next_object(e, n, v), sh, v),
-                       inputs=[pts_state, shown_state, view_state, obj_name], **edit)
-        undo_btn.click(lambda e, sh, v: redraw(_pt_undo(e), sh, v),
-                       inputs=[pts_state, shown_state, view_state], **edit).then(**live)
-        clear_btn.click(lambda sh, v: redraw([], sh, v), inputs=[shown_state, view_state],
-                        **edit).then(**live)
+        def pick_view(shown, entries, ids, target, evt: gr.SelectData):
+            return evt.index, redraw(entries, shown, evt.index, ids, target)[0]
+
+        canvas.select(click, inputs=[pts_state, *state, target_state, point_kind, obj_name],
+                      **edit).then(**targets).then(**live).then(**targets)
+        target_pick.input(pick_target, inputs=[target_pick, pts_state, *state],
+                          **edit).then(**targets)
+        new_btn.click(lambda e, sh, v, ids, n: redraw(_pt_new_object(e, n, v), sh, v, ids, None),
+                      inputs=[pts_state, *state, obj_name], **edit).then(**targets)
+        obj_name.input(**targets)
+        strip.select(pick_view, inputs=[shown_state, pts_state, ids_state, target_state],
+                     outputs=[view_state, canvas])
+        remove_btn.click(lambda e, sh, v, ids, t: redraw(_pt_remove(e, t), sh, v, ids, None),
+                         inputs=[pts_state, *state, target_state], **edit).then(
+            **targets).then(**live).then(**targets)
+        undo_btn.click(lambda e, sh, v, ids, t: redraw(_pt_undo(e), sh, v, ids, t),
+                       inputs=[pts_state, *state, target_state], **edit).then(**live).then(
+            **targets)
+        clear_btn.click(lambda sh, v, ids: redraw([], sh, v, ids, None), inputs=state,
+                        **edit).then(**live).then(**targets)
 
         def after_add(ok):
             """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
             if not ok:
-                return (gr.skip(),) * 5
-            return False, gr.update(visible=False), None, "", []
+                return (gr.skip(),) * 6
+            return False, gr.update(visible=False), None, "", [], None
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
                        outputs=[selected, scene_list, gallery, status, added]).success(
-            after_add, inputs=added, outputs=[add_open, add_box, upload, classes, pts_state])
+            after_add, inputs=added, outputs=[add_open, add_box, upload, classes, pts_state,
+                                              target_state])
         # A newly selected scene sets its settings, and "Play recorded runs" follows both.
         controls = [*options, *choices]
         box = dict(fn=functools.partial(play_box, mode),

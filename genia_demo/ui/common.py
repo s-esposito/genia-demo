@@ -221,15 +221,39 @@ def read_progress(line: str):
         return None
 
 
-def progress_bar(run_dir: Path, log: str, tasks: dict, blocks) -> str:
-    """One bar for the whole run, after 3DView's slider tracks: the steps done, plus the
-    running block's last reported loop (``{task: (n, total, stopped)}``)."""
-    part = 0.0
-    if tasks:
-        n, total, stopped = list(tasks.values())[-1]
-        part = 1.0 if stopped else min(n / total, 1.0) if total else 0.0
+#: A loop working on one object names it first: "Object 2 · Stage 2 (2 frames)".
+_OBJECT_TASK = re.compile(r"Object (\d+) · ")
+
+
+def _block_part(tasks: dict, objects: int) -> float:
+    """How far the running block is, from its reported loops (``{task: (n, total, stopped)}``,
+    in report order): the last loop's share, or where a block works object by object (its
+    loops named ``Object k · …``), the objects done (one with a later object begun) and the
+    current one's share, out of ``objects``."""
+    def share(n, total, stopped):
+        return 1.0 if stopped else min(n / total, 1.0) if total else 0.0
+
+    if not tasks:
+        return 0.0
+    last = list(tasks.items())[-1]
+    current = _OBJECT_TASK.match(last[0])
+    if not current:
+        return share(*last[1])
+    seen = sorted({int(m[1]) for task in tasks if (m := _OBJECT_TASK.match(task))})
+    done = seen.index(int(current[1]))   # the objects begun before the current one
+    total = max(objects, len(seen))
+    return min((done + share(*last[1])) / total, 1.0)
+
+
+def run_progress(run_dir: Path, log: str, tasks: dict, blocks, objects: int = 0) -> float:
+    """How far the run is, 0..1: the steps done, plus the running block's share
+    (``_block_part``; ``objects``: how many the scene has)."""
     at = _position(run_dir, log, blocks)
-    done = (at[0] + part) / len(at[1]) if at else 0.0
+    return (at[0] + _block_part(tasks, objects)) / len(at[1]) if at else 0.0
+
+
+def progress_bar(done: float) -> str:
+    """The run's one bar, after 3DView's slider tracks, ``done`` (0..1) filled."""
     return ('<div class="task-list"><div class="task-track">'
             f'<div class="task-fill" style="width:{100 * done:.1f}%"></div></div></div>')
 
