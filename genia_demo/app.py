@@ -56,7 +56,7 @@ from pathlib import Path
 
 import gradio as gr
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
 import method   # the host method's demo/method.py, on the import path (see the package's README)
 from genia_demo.ui import common as gc
@@ -73,7 +73,13 @@ ROOMY_GPU_GIB = 40
 #: ``nvidia-smi`` cannot see there outside a run.
 ZEROGPU_GIB = 48
 
-_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+#: The only image formats Pillow reads in this process, Gradio's own decoding of an upload
+#: included: a visitor's file never reaches its other decoders (TIFF, PSD, PDF, EPS, ...),
+#: where most of Pillow's security fixes land.
+_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
+Image.init()   # every plugin registered first, so none is registered after the cut
+Image.ID[:] = [f for f in Image.ID if f in _IMAGE_FORMATS]
 #: A dynamic scene can be uploaded as one video, sampled to ``method.CLIP_FRAMES`` frames.
 _VIDEO_EXTS = {".mp4", ".mov", ".webm", ".avi", ".mkv"}
 #: Uploads are downscaled to this long side (the bundled scenes are at most 1024 px).
@@ -150,7 +156,11 @@ def _downscaled(img: Image.Image):
 def load_view(path):
     """An RGB image, upright (a phone photo's EXIF orientation applied), downscaled to
     ``MAX_SIDE`` on its long side."""
-    return _downscaled(ImageOps.exif_transpose(Image.open(path)))
+    try:
+        img = Image.open(path)
+    except UnidentifiedImageError:
+        raise gr.Error(f"{Path(path).name}: upload JPEG, PNG or WebP images.") from None
+    return _downscaled(ImageOps.exif_transpose(img))
 
 
 def load_clip(path, n: int):
@@ -1109,12 +1119,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         if mode == "dynamic":
                             upload = gr.File(
                                 label="One video, or the frames of a clip (sorted by filename)",
-                                file_count="multiple", file_types=["image", "video"],
+                                file_count="multiple", file_types=[*_IMAGE_EXTS, *_VIDEO_EXTS],
                                 type="filepath")
                         elif mode != "image":
                             upload = gr.File(
                                 label="Views of one static scene (sorted by filename)",
-                                file_count="multiple", file_types=["image"], type="filepath")
+                                file_count="multiple", file_types=[*_IMAGE_EXTS], type="filepath")
                         else:
                             upload = gr.Image(label="Image", type="filepath", height=260)
                         classes = gr.Textbox(label="What to reconstruct (comma-separated)",
