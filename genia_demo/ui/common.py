@@ -181,27 +181,81 @@ def _position(run_dir: Path, log: str, blocks):
     return (steps.index(current) if current in steps else 0), steps
 
 
+def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None) -> str:
+    """What the run is doing: its step ("Placing the objects · step 3 of 8"), or before the
+    first one, the last of ``phases`` seen in ``log``."""
+    phase = "Warming up…"
+    for marker, label in phases:
+        if marker in log:
+            phase = label
+    if run_dir is not None and (at := _position(run_dir, log, blocks)):
+        index, steps = at
+        name = steps[index]
+        phase = (f"{(labels or {}).get(name) or name.replace('_', ' ').capitalize()} · "
+                 f"step {index + 1} of {len(steps)}")
+    return phase
+
+
 def status_text(finished: bool, returncode, log: str, elapsed: float, phases=(),
                 run_dir=None, blocks=(), labels=None) -> str:
     """The one-line run status, with an elapsed clock as the liveness cue. ``phases`` are
     ``(log marker, label)`` pairs naming the startup work before the first block; ``labels``
-    name the blocks (``{block: text}``), ``run_dir`` and ``blocks`` count them."""
+    name the blocks (``{block: text}``), ``run_dir`` and ``blocks`` count them. A failure
+    says why, in words (``failure_text``)."""
+    phase = _phase(log, phases, run_dir, blocks, labels)
     if not finished:
-        phase = "Warming up…"
-        for marker, label in phases:
-            if marker in log:
-                phase = label
-        if run_dir is not None and (at := _position(run_dir, log, blocks)):
-            index, steps = at
-            name = steps[index]
-            phase = (f"{(labels or {}).get(name) or name.replace('_', ' ').capitalize()} · "
-                     f"step {index + 1} of {len(steps)}")
         return f"{phase} · {mmss(elapsed)}"
     if returncode == 0:
         return f"Done in {mmss(elapsed)}"
     if returncode in (-signal.SIGTERM, -signal.SIGKILL):
         return "Stopped"
-    return f"Failed (exit code {returncode}); the log says why"
+    return failure_text(log, phase.rstrip("…"), returncode)
+
+
+#: Failures a visitor can act on, by what their error says: ``(pattern, what to tell them)``.
+_KNOWN_FAILURES = (
+    (r"ZeroGPUTaskAborted|GPU task aborted|exceeding its requested duration",
+     "It needed more GPU time than it was given, and ZeroGPU stopped it. A scene with fewer "
+     "objects or views takes less, as does a run without Full quality."),
+    (r"OutOfMemoryError|CUDA out of memory|CUBLAS_STATUS_ALLOC_FAILED",
+     "The GPU ran out of memory. A scene with fewer objects or views needs less, as does "
+     "Low-VRAM mode (under Advanced)."),
+    (r"GPU quota",
+     "Your GPU time on this Space is used up for now: Hugging Face gives each visitor a "
+     "daily amount, more when signed in. Try again later; recorded runs play without a GPU."),
+    (r"No GPU (?:is |was )?available|queue is full",
+     "No GPU is free at the moment. Try again in a minute."),
+    (r"No space left on device",
+     "The server ran out of disk space. Try again later."),
+    (r"URLError|HTTPError|ConnectionError|ReadTimeout|ConnectTimeout",
+     "A download failed (a network problem). Try again in a moment."),
+)
+#: An exception's last line in a traceback: ``(type, message)``.
+_RAISED = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Aborted|Interrupt)): ?(.*)$", re.M)
+
+
+def explain(text: str):
+    """What to tell a visitor about an error whose text (a traceback, or an exception's
+    ``"Type: message"``) is ``text``; None when it is none of ``_KNOWN_FAILURES``."""
+    return next((said for pattern, said in _KNOWN_FAILURES if re.search(pattern, text)), None)
+
+
+def failure_text(log: str, where: str = "", returncode=None) -> str:
+    """Why a run failed, for a visitor (who sees no log): a known cause in words
+    (``explain``), else the error itself. ``where``: the step it failed in. Only the log's
+    last traceback is read: an earlier error was one the run got past."""
+    tail = log[log.rfind("Traceback (most recent call last)"):] if "Traceback" in log else \
+        "\n".join(log.splitlines()[-40:])
+    head = f"Failed ({where})." if where else "Failed."
+    if said := explain(tail):
+        return f"{head} {said}"
+    if raised := _RAISED.findall(tail):
+        kind, message = raised[-1]
+        message = re.sub(r"/(?:[^/\s'\"]+/)+", "", message)   # a server path: its name
+        detail = f"{kind.rsplit('.', 1)[-1]}: {message}"[:240].replace("`", "'")
+        return (f"{head} The error: `{detail}`. Try again; if it fails again, a different "
+                "upload or fewer objects may get through.")
+    return f"{head} It ended with no error message (exit code {returncode}). Try again."
 
 
 #: A line a method prints to report a loop's progress (GenIA: ``core/utils/progress.py``):

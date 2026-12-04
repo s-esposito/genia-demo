@@ -51,6 +51,7 @@ import shlex
 import shutil
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import gradio as gr
@@ -271,11 +272,11 @@ def _downscaled(img: Image.Image):
 def load_view(path):
     """An RGB image, upright (a phone photo's EXIF orientation applied), downscaled to
     ``MAX_SIDE`` on its long side."""
-    try:
-        img = Image.open(path)
-    except UnidentifiedImageError:
-        raise gr.Error(f"{Path(path).name}: upload JPEG, PNG or WebP images.") from None
-    return _downscaled(ImageOps.exif_transpose(img))
+    try:   # decoding happens as it is converted: a damaged file fails there
+        return _downscaled(ImageOps.exif_transpose(Image.open(path)))
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise gr.Error(f"{Path(path).name} could not be read as an image: upload JPEG, PNG "
+                       "or WebP.") from None
 
 
 def load_clip(path, n: int):
@@ -294,7 +295,8 @@ def load_clip(path, n: int):
     finally:
         cap.release()
     if not frames:
-        raise gr.Error(f"Could not read frames from {Path(path).name}.")
+        raise gr.Error(f"{Path(path).name} could not be read as a video: upload MP4, MOV or "
+                       "WebM, or its frames as images.")
     return frames
 
 
@@ -377,16 +379,17 @@ def _names(classes) -> list[str]:
     return [n.strip() for n in (classes or "").split(",") if n.strip()]
 
 
-def _upload_frames(uploads) -> list:
-    """An upload's views (a video's frames, sampled as ``prepare`` samples them) at preview
-    size, for the live masks: [] when none can be read."""
+def _upload_frames(uploads):
+    """``(views, why not)``: an upload's views (a video's frames, sampled as ``prepare``
+    samples them) at preview size, for the live masks; ``[]`` and the reason when they cannot
+    be read."""
     paths = sorted(_upload_list(uploads), key=lambda p: _natural_key(Path(p).name))
     try:
         views = (load_clip(paths[0], method.CLIP_FRAMES) if paths and _is_video(paths[0])
                  else [load_view(f) for f in paths])
-    except (OSError, gr.Error):
-        return []
-    return [np.asarray(_fit(Image.fromarray(v))) for v in views]
+    except gr.Error as exc:
+        return [], exc.message
+    return [np.asarray(_fit(Image.fromarray(v))) for v in views], ""
 
 
 # --- prompts by clicks: a plain list of entries, the last one being clicked ---------------
@@ -740,7 +743,9 @@ class InProcessSegmenter:
         try:
             result = _segment_on_gpu(frames_dir, n_frames, shape, names, entries)
         except Exception as exc:   # noqa: BLE001 — said in the app, as the worker's are
-            raise gr.Error(f"SAM3 failed: {type(exc).__name__}: {exc}") from exc
+            said = gc.explain(f"{type(exc).__name__}: {exc}")
+            raise gr.Error(said or (exc.message if isinstance(exc, gr.Error) else
+                                    f"SAM3 failed: {type(exc).__name__}: {exc}")) from exc
         _segmented = True
         return result
 
@@ -1353,6 +1358,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             chunks.put(line)
                 if pending:
                     chunks.put(pending)
+            except Exception:   # noqa: BLE001 — e.g. ZeroGPU aborting the GPU call: its
+                chunks.put(traceback.format_exc())   # traceback ends the log, says why
             finally:
                 chunks.put(None)   # always: without it the page would wait forever
 
@@ -1541,7 +1548,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                     file_count="multiple", file_types=[*_IMAGE_EXTS],
                                     type="filepath")
                             else:
-                                upload = gr.Image(label="Image", type="filepath", height=260)
+                                # A file, not an image box: Gradio would decode an image box's
+                                # upload itself, failing with no word on a file it cannot read.
+                                upload = gr.File(label="One image", file_count="single",
+                                                 file_types=[*_IMAGE_EXTS], type="filepath")
                             classes = gr.Textbox(
                                 label="What to reconstruct (comma-separated)", value="",
                                 placeholder="e.g. mug, plush toy",
@@ -1602,15 +1612,18 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         classes.input(**live, trigger_mode="always_last").then(**targets)
 
         def load_canvas(ups):
-            frames = _upload_frames(ups)
+            frames, why = _upload_frames(ups)
+            if why:
+                gr.Warning(why)
             shown = gr.update(visible=bool(frames))   # the click tools, once there is a view
             return (frames[0] if frames else None, frames, frames, frames, 0, [], [], {}, None,
-                    gr.update(interactive=bool(frames)), shown, shown)
+                    gr.update(interactive=bool(frames)), shown, shown,
+                    f"Error: {why}" if why else "")
 
         upload.change(load_canvas, inputs=upload,
                       outputs=[canvas, strip, frames_state, shown_state, view_state, pts_state,
                                ids_state, index_state, target_state, prep_btn, click_tools,
-                               mask_view]).then(**live).then(**targets)
+                               mask_view, add_note]).then(**live).then(**targets)
 
         def redraw(entries, shown, view, ids, target):
             """The clicks at once, on the last masks (the new ones follow)."""
