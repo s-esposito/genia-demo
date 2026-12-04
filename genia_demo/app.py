@@ -61,6 +61,7 @@ from PIL import Image, ImageDraw, ImageOps
 import method   # the host method's demo/method.py, on the import path (see the package's README)
 from genia_demo.ui import common as gc
 from genia_demo.ui import replay as replay_mod
+from genia_demo.ui import report
 from genia_demo.ui import viewer as gv
 from genia_demo.ui.inprocess import InProcess, gpu
 from genia_demo.ui.worker import Worker
@@ -197,6 +198,10 @@ _CSS = f"""
 .gradio-container .gallery-tabs > button.gallery-tab.primary {{
   color: var(--color-accent) !important; border-bottom-color: var(--color-accent) !important; }}
 .gradio-container .gallery-tabs > button.gallery-tab:disabled {{ opacity: .45; }}
+/* A failed run's report button, its note beside it. */
+.gradio-container .report-row {{ align-items: center; gap: 10px; flex-wrap: wrap; }}
+.gradio-container .report-row > * {{ flex: 0 1 auto !important; min-width: 0 !important; }}
+.report-note, .report-note p {{ color: var(--body-text-color-subdued); font-size: 12px; }}
 /* Nothing to say yet under the 3D view: no room taken. */
 .gradio-container .view-column .run-status:not(:has(p)) {{ display: none; }}
 .gradio-container .add-panel .block:not(.hide-container) {{ box-shadow: none; }}
@@ -1428,6 +1433,35 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if not ended:      # abandoned (the tab closed, or a newer run took over)
                 abandon()
 
+    def send_report(mode, status, session):
+        """Email the session's newest run log, its settings and ``status`` (the failure as
+        the page said it) to the authors (``ui/report.py``): ``(button, note)``."""
+        logs = sorted((session_dir(session) / "runs").glob("*/*.log"),
+                      key=lambda f: f.stat().st_mtime)
+        if not logs:
+            yield gr.skip(), "No run log to send."
+            return
+        if not report.take_slot(session):
+            yield gr.update(interactive=False), "Enough reports from this page for now: thanks."
+            return
+        yield gr.update(value="Sending…", interactive=False), gr.skip()
+        run_dir = logs[-1].with_suffix("")
+        config = run_dir / "config.yaml"
+        version = getattr(method, "VERSION", "")
+        attachments = {"run.log": logs[-1].read_text(errors="replace")[-400_000:]}
+        if config.is_file():
+            attachments["config.yaml"] = config.read_text(errors="replace")
+        try:
+            report.send(f"[{method.NAME} demo {version}] failed run: {mode}, {run_dir.parent.name}",
+                        f"{status}\n\nMode: {mode}\nScene: {run_dir.parent.name}\n"
+                        f"Run: {run_dir.name}\nDemo: {method.NAME} {version}\n", attachments)
+        except Exception as exc:   # noqa: BLE001 — said on the page, the run's state kept
+            print(f"[report] not sent: {type(exc).__name__}: {exc}", flush=True)
+            yield (gr.update(value="Send this error to the authors", interactive=True),
+                   "It could not be sent just now: try again later.")
+            return
+        yield gr.update(value="Sent, thank you"), "The authors have the log and settings."
+
     def _adding(on):
         """Open (or close) "Add your own": it takes the selected scene's place."""
         return on, gr.update(visible=on), gr.update(visible=not on)
@@ -1518,6 +1552,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     with gr.Column(scale=2, elem_classes=["view-column"]):
                         viewer = gr.HTML(gv.viewer_html(None, dev=dev), padding=False)
                         run_status = gr.Markdown("", elem_classes=["run-status"])
+                        with gr.Row(visible=False, elem_classes=["report-row"]) as report_row:
+                            report_btn = gr.Button("Send this error to the authors", size="sm",
+                                                   scale=0)
+                            report_note = gr.Markdown(
+                                "Sends the run's log and settings (never your images), to "
+                                "help fix it. Optional.", elem_classes=["report-note"])
                         tasks_view = gr.HTML("", visible=False, padding=False)
                         with gr.Row(visible=dev):
                             toggle = gr.Checkbox(label="Show run details", value=dev,
@@ -1707,6 +1747,18 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         selected.change(functools.partial(scene_settings, mode), inputs=selected,
                         outputs=controls, queue=False).then(**box)
         gr.on([c.change for c in (*controls, extra)], **box)
+        # A failed run offers its report (when the host can send one): the visitor's choice.
+        run_status.change(lambda text: (gr.update(visible=report.enabled() and
+                                                  text.startswith("Failed")),
+                                        gr.update(value="Send this error to the authors",
+                                                  interactive=True),
+                                        gr.update(value="Sends the run's log and settings "
+                                                  "(never your images), to help fix it. "
+                                                  "Optional.")),
+                          inputs=run_status, outputs=[report_row, report_btn, report_note],
+                          queue=False)
+        report_btn.click(_with_session(send_report, mode), inputs=run_status,
+                         outputs=[report_btn, report_note])
         return panel, dict(run=run_btn, stop=stop_btn, handler=_with_session(run, mode),
                            inputs=[selected, play_recorded, intermediate, low_vram, extra,
                                    *options,
@@ -1740,7 +1792,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         for _, w in built:
             gc.wire_run(**w, halt=halt, lock=buttons)
         gc.credits(f"{method.NAME} demo {method.VERSION}" if getattr(method, "VERSION", "")
-                   else "")
+                   else "", reports=report.enabled())
     return demo
 
 

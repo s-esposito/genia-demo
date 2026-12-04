@@ -105,6 +105,15 @@ several methods share one Python environment. The warm worker is a child process
 - `@@progress` lines in the run's output become progress bars (`genia_demo/ui/common.py`).
 - An in-process run stops when its stop file appears.
 
+### Error reports (optional)
+
+A failed run can offer a "Send this error to the authors" button, which emails the run's log
+and settings (never the visitor's images), when the host's environment (a Space's secrets)
+names a mail server: `DEMO_REPORT_SMTP` (`host:port`; 465 is TLS from the start, otherwise
+STARTTLS), `DEMO_REPORT_USER`, `DEMO_REPORT_PASSWORD`, `DEMO_REPORT_TO` and optionally
+`DEMO_REPORT_FROM` (`genia_demo/ui/report.py`). Without them there is no button. At most 5
+reports a session and 100 a day are sent.
+
 ## Working on it
 
 Edit it in a method's checkout, at `submodules/genia-demo`. `git submodule update` leaves

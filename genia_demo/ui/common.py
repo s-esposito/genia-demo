@@ -60,13 +60,16 @@ def header(title: str, brand: str = ""):
             yield
 
 
-def credits(version: str = ""):
+def credits(version: str = "", reports: bool = False):
     """The footer: what happens to a visitor's data, the 3D view's credit (the look the page
     takes from it is 3DView's too) and, when given, the demo's ``version`` (e.g. "GenIA demo
-    1.0.0"), which tells a hosted copy's version apart."""
+    1.0.0"), which tells a hosted copy's version apart. ``reports``: a failed run's report
+    can be sent (``ui/report.py``), said too."""
+    sent = (" If a run fails, you may send its log and settings (never your images) to the "
+            "authors; nothing is sent otherwise." if reports else "")
     return gr.HTML('<div class="app-credits">Your uploads and results are yours alone and '
                    'temporary: deleted when you close the page, or at the latest ~75 min after '
-                   'your last use, and never recorded.<br>3D view and look: '
+                   f'your last use, and never recorded.{sent}<br>3D view and look: '
                    '<a href="https://github.com/'
                    's-esposito/3DView" target="_blank" rel="noopener noreferrer">3DView</a>'
                    + (f' · {html.escape(version)}' if version else '') + '</div>',
