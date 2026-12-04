@@ -178,6 +178,18 @@ _CSS = f"""
 .gradio-container .tile-panel, .gradio-container .add-panel {{ padding: 14px;
   border-radius: 12px; border: 1px solid var(--block-border-color);
   background: var(--block-background-fill); box-shadow: var(--glass-shadow); gap: 8px; }}
+/* The modes, as the scene gallery's tabs: text with the active one underlined. */
+.gradio-container .gallery-tabs {{ gap: 4px !important; flex-wrap: wrap; margin-bottom: -4px;
+  border-bottom: 1px solid var(--block-border-color); }}
+.gradio-container .gallery-tabs > button.gallery-tab {{ flex: 0 0 auto !important;
+  min-width: 0 !important; background: transparent !important; box-shadow: none !important;
+  border: 0 !important; border-bottom: 2px solid transparent !important; border-radius: 0;
+  padding: 6px 14px; font-weight: 600; color: var(--body-text-color-subdued) !important; }}
+.gradio-container .gallery-tabs > button.gallery-tab:hover {{
+  color: var(--body-text-color) !important; }}
+.gradio-container .gallery-tabs > button.gallery-tab.primary {{
+  color: var(--color-accent) !important; border-bottom-color: var(--color-accent) !important; }}
+.gradio-container .gallery-tabs > button.gallery-tab:disabled {{ opacity: .45; }}
 /* Nothing to say yet under the 3D view: no room taken. */
 .gradio-container .view-column .run-status:not(:has(p)) {{ display: none; }}
 .gradio-container .add-panel .block:not(.hide-container) {{ box-shadow: none; }}
@@ -1374,6 +1386,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if not ended:      # abandoned (the tab closed, or a newer run took over)
                 abandon()
 
+    def _adding(on):
+        """Open (or close) "Add your own": it takes the selected scene's place."""
+        return on, gr.update(visible=on), gr.update(visible=not on)
+
     def mode_panel(mode, visible):
         staged = scenes(mode)
         first = staged[0] if staged else None
@@ -1381,72 +1397,6 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         with gr.Column(visible=visible) as panel:
             selected = gr.State(first)
             scene_list = gr.State(staged)
-            with gr.Row():
-                with gr.Column(scale=1):
-                    gr.HTML('<div class="section-title first">Selected scene</div>', padding=False)
-                    gallery = gr.Gallery(
-                        show_label=False, value=init_gallery,
-                        columns=_GRID_COLS, object_fit="contain", allow_preview=True,
-                        show_share_button=False, elem_classes=["scene-tiles"])
-                    status = gr.Markdown(init_status, elem_classes=["scene-summary"])
-                    run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
-                    gr.HTML('<div class="section-title">Settings</div>', padding=False)
-                    with gr.Column(elem_classes=["controls-tile"]):
-                        first_recorded = bool(recorded(mode, first))
-                        ticks = recorded_ticks(mode) if first_recorded else default_ticks(mode)
-                        specs = method.options(mode)
-                        advanced = [label in getattr(method, "ADVANCED_OPTIONS", ())
-                                    for label, *_ in specs]
-                        options = [None] * len(specs)
-
-                        def option(i):
-                            options[i] = gr.Checkbox(label=specs[i][0], value=ticks[i],
-                                                     info=specs[i][1])
-
-                        for i in range(len(specs)):
-                            if not advanced[i]:
-                                option(i)
-                        choices = [gr.Dropdown(list(names), value=next(iter(names)),
-                                               label=label, info=info)
-                                   for label, info, names in method.choices(mode)]
-                        play_recorded = gr.Checkbox(
-                            label="Play recorded runs", value=first_recorded,
-                            interactive=first_recorded, elem_classes=["play-recorded"],
-                            info="The example's recorded run, in ~15 s and without a GPU.")
-                        play_wanted = gr.State(True)   # the visitor's own tick, kept while grayed
-                        with gr.Accordion("Advanced", open=False, elem_classes=["advanced"]):
-                            for i in range(len(specs)):
-                                if advanced[i]:
-                                    option(i)
-                            intermediate = gr.Checkbox(
-                                label="Show intermediate results", value=show_intermediate,
-                                info="Each step in the 3D view as it comes.")
-                            low_vram = gr.Dropdown(
-                                [("Auto (from the free GPU memory)", "auto"), ("On", "on"),
-                                 ("Off", "off")],
-                                value="auto", label="Low-VRAM mode",
-                                info="Slower, to fit a 24 GB GPU.")
-                            extra = gr.Textbox(label="Extra Hydra overrides", value="",
-                                               visible=dev, placeholder="key=value …")
-                with gr.Column(scale=2, elem_classes=["view-column"]):
-                    viewer = gr.HTML(gv.viewer_html(None, dev=dev), padding=False)
-                    run_status = gr.Markdown("", elem_classes=["run-status"])
-                    tasks_view = gr.HTML("", visible=False, padding=False)
-                    with gr.Row(visible=dev):
-                        toggle = gr.Checkbox(label="Show run details", value=dev, container=False)
-                        viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.UI_DEFAULT,
-                                                container=False)
-                        viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
-                    table = gr.Markdown(visible=dev)
-                    files = gr.HTML(visible=False, padding=False)
-                    log = gr.Textbox(label="Log", lines=20, max_lines=20, autoscroll=True,
-                                     visible=dev)
-                    toggle.change(lambda show: (gr.update(visible=show), gr.update(visible=show)),
-                                  inputs=toggle, outputs=[table, log])
-            run_outputs = [log, run_status, table, files, viewer, tasks_view]
-
-            gr.HTML('<div class="section-title">Scene gallery '
-                    '<span>· click one to select it</span></div>', padding=False)
             with gr.Column(elem_classes=["tile-panel"]):
                 add_open = gr.State(not staged)
 
@@ -1456,10 +1406,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         with gr.Column(scale=0, min_width=_CARD_PX, elem_classes=["scene-cell"]):
                             add_card = gr.Button("+ Add your own", elem_classes=[
                                 "add-card", *(["selected"] if adding else [])])
-                        add_card.click(lambda shown: (not shown, gr.update(visible=not shown)),
-                                       inputs=add_open, outputs=[add_open, add_box], queue=False)
-                        for card in scene_cards(mode, names):
-                            picked = ["selected"] if card["dir"] == current else []
+                        add_card.click(lambda shown: _adding(not shown), inputs=add_open,
+                                       outputs=[add_open, add_box, scene_box])
+                        for card in scene_cards(mode, names):   # none is selected while adding
+                            picked = ["selected"] if card["dir"] == current and not adding else []
                             with gr.Column(scale=0, min_width=card["width"],
                                            elem_classes=["scene-cell"]):
                                 thumb = gr.Image(value=card["thumb"], height=_CARD_PX,
@@ -1470,12 +1420,80 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                                  show_fullscreen_button=False, sources=[],
                                                  elem_classes=["scene-card", *picked])
                             thumb.select(functools.partial(select_scene, mode, card["dir"]),
-                                         outputs=[selected, gallery, status])
+                                         outputs=[selected, gallery, status]).then(
+                                lambda: _adding(False), outputs=[add_open, add_box, scene_box])
 
-            # "Add your own", opened by its card among the examples: what to upload and name
-            # beside a large view of SAM3's masks.
+            # The selected scene: run it, its settings, its 3D view (hidden while adding).
+            with gr.Column(visible=bool(staged)) as scene_box:
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        gr.HTML('<div class="section-title first">Selected scene</div>',
+                                padding=False)
+                        gallery = gr.Gallery(
+                            show_label=False, value=init_gallery,
+                            columns=_GRID_COLS, object_fit="contain", allow_preview=True,
+                            show_share_button=False, elem_classes=["scene-tiles"])
+                        status = gr.Markdown(init_status, elem_classes=["scene-summary"])
+                        run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
+                        gr.HTML('<div class="section-title">Settings</div>', padding=False)
+                        with gr.Column(elem_classes=["controls-tile"]):
+                            first_recorded = bool(recorded(mode, first))
+                            ticks = recorded_ticks(mode) if first_recorded else default_ticks(mode)
+                            specs = method.options(mode)
+                            advanced = [label in getattr(method, "ADVANCED_OPTIONS", ())
+                                        for label, *_ in specs]
+                            options = [None] * len(specs)
+
+                            def option(i):
+                                options[i] = gr.Checkbox(label=specs[i][0], value=ticks[i],
+                                                         info=specs[i][1])
+
+                            for i in range(len(specs)):
+                                if not advanced[i]:
+                                    option(i)
+                            choices = [gr.Dropdown(list(names), value=next(iter(names)),
+                                                   label=label, info=info)
+                                       for label, info, names in method.choices(mode)]
+                            play_recorded = gr.Checkbox(
+                                label="Play recorded runs", value=first_recorded,
+                                interactive=first_recorded, elem_classes=["play-recorded"],
+                                info="The example's recorded run, in ~15 s and without a GPU.")
+                            play_wanted = gr.State(True)   # the visitor's tick, kept while grayed
+                            with gr.Accordion("Advanced", open=False, elem_classes=["advanced"]):
+                                for i in range(len(specs)):
+                                    if advanced[i]:
+                                        option(i)
+                                intermediate = gr.Checkbox(
+                                    label="Show intermediate results", value=show_intermediate,
+                                    info="Each step in the 3D view as it comes.")
+                                low_vram = gr.Dropdown(
+                                    [("Auto (from the free GPU memory)", "auto"), ("On", "on"),
+                                     ("Off", "off")],
+                                    value="auto", label="Low-VRAM mode",
+                                    info="Slower, to fit a 24 GB GPU.")
+                                extra = gr.Textbox(label="Extra Hydra overrides", value="",
+                                                   visible=dev, placeholder="key=value …")
+                    with gr.Column(scale=2, elem_classes=["view-column"]):
+                        viewer = gr.HTML(gv.viewer_html(None, dev=dev), padding=False)
+                        run_status = gr.Markdown("", elem_classes=["run-status"])
+                        tasks_view = gr.HTML("", visible=False, padding=False)
+                        with gr.Row(visible=dev):
+                            toggle = gr.Checkbox(label="Show run details", value=dev, container=False)
+                            viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.UI_DEFAULT,
+                                                    container=False)
+                            viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
+                        table = gr.Markdown(visible=dev)
+                        files = gr.HTML(visible=False, padding=False)
+                        log = gr.Textbox(label="Log", lines=20, max_lines=20, autoscroll=True,
+                                         visible=dev)
+                        toggle.change(lambda show: (gr.update(visible=show),) * 2,
+                                      inputs=toggle, outputs=[table, log])
+                run_outputs = [log, run_status, table, files, viewer, tasks_view]
+
+            # "Add your own", opened by its card among the examples, in the selected scene's
+            # place: what to upload and name beside a large view of SAM3's masks.
             with gr.Column(visible=not staged) as add_box:
-                gr.HTML('<div class="section-title">Add your own</div>', padding=False)
+                gr.HTML('<div class="section-title first">Add your own</div>', padding=False)
                 with gr.Column(elem_classes=["add-panel"]):
                     with gr.Row():
                         with gr.Column(scale=2, min_width=280):
@@ -1615,14 +1633,14 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
             if not ok:
-                return (gr.skip(),) * 6
-            return False, gr.update(visible=False), None, "", [], None
+                return (gr.skip(),) * 7
+            return *_adding(False), None, "", [], None
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
                        outputs=[selected, scene_list, gallery, status, added]).success(
-            after_add, inputs=added, outputs=[add_open, add_box, upload, classes, pts_state,
-                                              target_state])
+            after_add, inputs=added, outputs=[add_open, add_box, scene_box, upload, classes,
+                                              pts_state, target_state])
         # A newly selected scene sets its settings, and "Play recorded runs" follows both.
         controls = [*options, *choices]
         box = dict(fn=functools.partial(play_box, mode),
@@ -1645,11 +1663,15 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                    delete_cache=(CACHE_SECONDS // 4, CACHE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE, getattr(method, "BRAND", "")):
-            buttons = [gr.Button(label, size="sm",
-                                 variant="primary" if mode == first_mode else "secondary")
-                       for mode, label in modes.items()]
+            pass
         if gpu := gpu_error():
             gr.Markdown(f"> ⚠️ **{gpu}**")
+        gr.HTML('<div class="section-title first">Scene gallery '
+                '<span>· click one to select it</span></div>', padding=False)
+        with gr.Row(elem_classes=["gallery-tabs"]):   # the modes, as the gallery's tabs
+            buttons = [gr.Button(label, size="sm", elem_classes=["gallery-tab"],
+                                 variant="primary" if mode == first_mode else "secondary")
+                       for mode, label in modes.items()]
         built = [mode_panel(mode, mode == first_mode) for mode in modes]
         panels = [panel for panel, _ in built]
 
