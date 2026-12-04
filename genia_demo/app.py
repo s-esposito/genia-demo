@@ -914,6 +914,9 @@ def describe(mode: str, scene_dir):
 # --- the app -----------------------------------------------------------------------------
 
 #: The status of a request waiting for other GPU work to end.
+#: A failed run's report button (``ui/report.py``), and the note beside it.
+_REPORT = "Send this error to the authors"
+_REPORT_NOTE = "Sends the run's log and settings (never your images), to help fix it. Optional."
 _WAITING = "Waiting for the GPU (a run or another segmentation is using it)…"
 #: A session hash as Gradio makes them (it comes from the browser: checked before it names a
 #: folder).
@@ -1457,7 +1460,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         f"Run: {run_dir.name}\nDemo: {method.NAME} {version}\n", attachments)
         except Exception as exc:   # noqa: BLE001 — said on the page, the run's state kept
             print(f"[report] not sent: {type(exc).__name__}: {exc}", flush=True)
-            yield (gr.update(value="Send this error to the authors", interactive=True),
+            yield (gr.update(value=_REPORT, interactive=True),
                    "It could not be sent just now: try again later.")
             return
         yield gr.update(value="Sent, thank you"), "The authors have the log and settings."
@@ -1553,11 +1556,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         viewer = gr.HTML(gv.viewer_html(None, dev=dev), padding=False)
                         run_status = gr.Markdown("", elem_classes=["run-status"])
                         with gr.Row(visible=False, elem_classes=["report-row"]) as report_row:
-                            report_btn = gr.Button("Send this error to the authors", size="sm",
-                                                   scale=0)
-                            report_note = gr.Markdown(
-                                "Sends the run's log and settings (never your images), to "
-                                "help fix it. Optional.", elem_classes=["report-note"])
+                            report_btn = gr.Button(_REPORT, size="sm", scale=0)
+                            report_note = gr.Markdown(_REPORT_NOTE, elem_classes=["report-note"])
                         tasks_view = gr.HTML("", visible=False, padding=False)
                         with gr.Row(visible=dev):
                             toggle = gr.Checkbox(label="Show run details", value=dev,
@@ -1750,11 +1750,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         # A failed run offers its report (when the host can send one): the visitor's choice.
         run_status.change(lambda text: (gr.update(visible=report.enabled() and
                                                   text.startswith("Failed")),
-                                        gr.update(value="Send this error to the authors",
-                                                  interactive=True),
-                                        gr.update(value="Sends the run's log and settings "
-                                                  "(never your images), to help fix it. "
-                                                  "Optional.")),
+                                        gr.update(value=_REPORT, interactive=True),
+                                        _REPORT_NOTE),
                           inputs=run_status, outputs=[report_row, report_btn, report_note],
                           queue=False)
         report_btn.click(_with_session(send_report, mode), inputs=run_status,
