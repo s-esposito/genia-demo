@@ -184,7 +184,7 @@ def _position(run_dir: Path, log: str, blocks):
 def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None) -> str:
     """What the run is doing: its step ("Placing the objects · step 3 of 8"), or before the
     first one, the last of ``phases`` seen in ``log``."""
-    phase = "Warming up…"
+    phase = "Starting"
     for marker, label in phases:
         if marker in log:
             phase = label
