@@ -244,8 +244,8 @@ def failure_text(log: str, where: str = "", returncode=None) -> str:
     """Why a run failed, for a visitor (who sees no log): a known cause in words
     (``explain``), else the error itself. ``where``: the step it failed in. Only the log's
     last traceback is read: an earlier error was one the run got past."""
-    tail = log[log.rfind("Traceback (most recent call last)"):] if "Traceback" in log else \
-        "\n".join(log.splitlines()[-40:])
+    last = log.rfind("Traceback (most recent call last)")
+    tail = log[last:] if last >= 0 else "\n".join(log.splitlines()[-40:])
     head = f"Failed ({where})." if where else "Failed."
     if said := explain(tail):
         return f"{head} {said}"

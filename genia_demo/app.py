@@ -56,7 +56,7 @@ from pathlib import Path
 
 import gradio as gr
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageOps
 
 import method   # the host method's demo/method.py, on the import path (see the package's README)
 from genia_demo.ui import common as gc
@@ -180,13 +180,18 @@ _CSS = f"""
 .gradio-container .tile-panel, .gradio-container .add-panel {{ padding: 14px;
   border-radius: 12px; border: 1px solid var(--block-border-color);
   background: var(--block-background-fill); box-shadow: var(--glass-shadow); gap: 8px; }}
-/* The modes, as the scene gallery's tabs: text with the active one underlined. */
-.gradio-container .gallery-tabs {{ gap: 4px !important; flex-wrap: wrap; margin-bottom: -4px;
-  border-bottom: 1px solid var(--block-border-color); }}
-.gradio-container .gallery-tabs > button.gallery-tab {{ flex: 0 0 auto !important;
-  min-width: 0 !important; background: transparent !important; box-shadow: none !important;
+/* The scene gallery's title, and on its line the modes as its tabs: text with the active
+   one underlined. */
+.gradio-container .gallery-tabs {{ gap: 2px !important; flex-wrap: wrap; align-items: center;
+  margin-bottom: -6px; }}
+.gradio-container .gallery-tabs > * {{ flex: 0 0 auto !important; min-width: 0 !important;
+  width: auto !important; }}
+.gradio-container .gallery-tabs .section-title {{ margin: 0 10px 0 0; line-height: 24px; }}
+.gradio-container .gallery-tabs > button.gallery-tab {{
+  background: transparent !important; box-shadow: none !important;
   border: 0 !important; border-bottom: 2px solid transparent !important; border-radius: 0;
-  padding: 6px 14px; font-weight: 600; color: var(--body-text-color-subdued) !important; }}
+  padding: 2px 8px; min-height: 0; line-height: 18px; font-size: 13px; font-weight: 600;
+  color: var(--body-text-color-subdued) !important; }}
 .gradio-container .gallery-tabs > button.gallery-tab:hover {{
   color: var(--body-text-color) !important; }}
 .gradio-container .gallery-tabs > button.gallery-tab.primary {{
@@ -274,7 +279,7 @@ def load_view(path):
     ``MAX_SIDE`` on its long side."""
     try:   # decoding happens as it is converted: a damaged file fails there
         return _downscaled(ImageOps.exif_transpose(Image.open(path)))
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except (OSError, ValueError, Image.DecompressionBombError):   # OSError: unidentified too
         raise gr.Error(f"{Path(path).name} could not be read as an image: upload JPEG, PNG "
                        "or WebP.") from None
 
@@ -1717,9 +1722,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             pass
         if gpu := gpu_error():
             gr.Markdown(f"> ⚠️ **{gpu}**")
-        gr.HTML('<div class="section-title first">Scene gallery '
-                '<span>· click one to select it</span></div>', padding=False)
-        with gr.Row(elem_classes=["gallery-tabs"]):   # the modes, as the gallery's tabs
+        with gr.Row(elem_classes=["gallery-tabs"]):   # the title, then the modes as its tabs
+            gr.HTML('<div class="section-title first">Scene gallery</div>', padding=False)
             buttons = [gr.Button(label, size="sm", elem_classes=["gallery-tab"],
                                  variant="primary" if mode == first_mode else "secondary")
                        for mode, label in modes.items()]
