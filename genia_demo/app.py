@@ -686,15 +686,18 @@ class Segmenter:
 _predictor = None
 
 
-# Seconds: a few per view, after ZeroGPU has placed the process's models on the GPU (the
-# first call after a start takes over a minute).
+#: Whether a segmentation has run since the app started: the first one waits for ZeroGPU to
+#: place the process's models on the GPU (over a minute).
+_segmented = False
+
+
 def _segment_seconds(frames_dir, n_frames, shape, names, entries):
     """The GPU time a segmentation asks ZeroGPU for: SAM3 runs one session per name and per
     clicked object, each over every frame (~1-3 s for one image, ~0.2 s a further frame, on
-    the Space). Short, as it is: ZeroGPU refuses a call asking for more than the visitor's
-    quota left, and queues a long one behind shorter ones."""
+    the Space). As short as that allows: ZeroGPU refuses a call asking for more than the
+    visitor's quota left, and queues a long one behind shorter ones."""
     prompts = len(names or ()) + len(entries or ())
-    return 20 + max(1, prompts) * (3 + n_frames)
+    return (45 if _segmented else 150) + max(1, prompts) * (3 + n_frames)
 
 
 @gpu(_segment_seconds)
@@ -733,10 +736,13 @@ class InProcessSegmenter:
                     setattr(module, name, table.cuda())
 
     def segment(self, frames_dir, n_frames, shape, names=None, entries=None):
+        global _segmented
         try:
-            return _segment_on_gpu(frames_dir, n_frames, shape, names, entries)
+            result = _segment_on_gpu(frames_dir, n_frames, shape, names, entries)
         except Exception as exc:   # noqa: BLE001 — said in the app, as the worker's are
             raise gr.Error(f"SAM3 failed: {type(exc).__name__}: {exc}") from exc
+        _segmented = True
+        return result
 
     def release(self):
         pass   # kept loaded: ZeroGPU's GPU has room for it beside the method's models
@@ -1033,40 +1039,36 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if session and running.get(session) == stop.set:
                 running.pop(session)
 
+    def _checked_upload(mode, uploads, classes, entries):
+        """``(views, names)`` of an upload about to be added; gr.Error saying what is amiss."""
+        files = sorted(_upload_list(uploads), key=lambda p: _natural_key(Path(p).name))
+        if not files:
+            raise gr.Error("Upload the image first." if mode == "image"
+                           else f"Upload the {_view_noun(mode)}s first.")
+        if videos := [f for f in files if _is_video(f)]:
+            if mode != "dynamic" or len(files) > 1:
+                raise gr.Error("Upload one video, or images only.")
+            views = load_clip(videos[0], method.CLIP_FRAMES)
+        else:
+            views = [load_view(f) for f in files]
+        if mode != "image" and len(views) < 2:
+            raise gr.Error(f"{modes[mode]} needs at least two {_view_noun(mode)}s.")
+        if len({v.shape for v in views}) > 1:
+            raise gr.Error("All views must have the same size.")
+        names = _names(classes)
+        if not names and not _clicked(entries):
+            raise gr.Error("Name the objects (e.g. 'mug, plush toy'), or click them with Adds.")
+        return views, names
+
     def prepare(mode, uploads, session, classes, entries, scene_list):
         """Segment an upload with SAM3 and add it to this session's scenes, selected. The
         last two outputs: whether it was added, and the add panel's line (its progress or
         why it failed: the selected scene's summary is hidden while the panel is open)."""
-        def refused(why):
-            """Said on the panel's line and in a toast. Not raised: an error would also mark
-            the selected scene's summary (an output here) as failed."""
-            gr.Warning(why)
-            return (*[gr.skip()] * 4, False, f"Error: {why}")
-
-        files = sorted(_upload_list(uploads), key=lambda p: _natural_key(Path(p).name))
-        if not files:
-            yield refused("Upload the image first." if mode == "image"
-                          else f"Upload the {_view_noun(mode)}s first.")
-            return
-        videos = [f for f in files if _is_video(f)]
-        if videos and (mode != "dynamic" or len(files) > 1):
-            yield refused("Upload one video, or images only.")
-            return
-        try:   # a file it cannot read says so (as gr.Error)
-            views = (load_clip(videos[0], method.CLIP_FRAMES) if videos
-                     else [load_view(f) for f in files])
-        except gr.Error as exc:
-            yield refused(exc.message)
-            return
-        if mode != "image" and len(views) < 2:
-            yield refused(f"{modes[mode]} needs at least two {_view_noun(mode)}s.")
-            return
-        if len({v.shape for v in views}) > 1:
-            yield refused("All views must have the same size.")
-            return
-        names = _names(classes)
-        if not names and not _clicked(entries):
-            yield refused("Name the objects (e.g. 'mug, plush toy'), or click them with Adds.")
+        try:
+            views, names = _checked_upload(mode, uploads, classes, entries)
+        except gr.Error as exc:   # said on the panel's line: not raised, as it would also
+            gr.Warning(exc.message)   # mark the selected scene's summary (an output) failed
+            yield *[gr.skip()] * 4, False, f"Error: {exc.message}"
             return
         scene = time.strftime("upload_%Y%m%d_%H%M%S")
         frames_dir = session_dir(session) / "sam3" / scene
@@ -1079,7 +1081,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             yield *[gr.skip()] * 4, False, "Segmenting with SAM3…"
             masks, index = segmenter.segment(str(frames_dir), len(views), views[0].shape[:2],
                                              names, entries)
-        except gr.Error as exc:   # said in the caption too, which still reads "Segmenting…"
+        except gr.Error as exc:
             yield *[gr.skip()] * 4, False, f"Error: {exc.message}"
             return
         finally:
@@ -1093,10 +1095,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                "")
 
     def live_masks(mode, frames, session, view, classes, entries, target):
-        """``(prompt view, every view, overlays, status, id masks, index)``: SAM3's masks for the prompt as it
-        stands (names and clicks), on every view at preview size, as "Add to scenes" will
-        find them; the prompt view with its clicks; the overlays kept, so switching views
-        shows them without SAM3; and a line saying what was found (or why nothing shows).
+        """``(prompt view, every view, overlays, status, id masks, index)``: SAM3's masks for
+        the prompt as it stands (names and clicks), on every view at preview size, as "Add to
+        scenes" will find them; the prompt view with its clicks; the overlays kept, so
+        switching views shows them without SAM3; and a line saying what was found (or why
+        nothing shows).
         Only a visitor's newest request runs: it waits for SAM3 as long as needed (saying so
         after a few seconds: a run holds the GPU), an older one drops out when a newer one
         comes. The prompt view outlines the object the clicks refine (``target``)."""
@@ -1505,7 +1508,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         run_status = gr.Markdown("", elem_classes=["run-status"])
                         tasks_view = gr.HTML("", visible=False, padding=False)
                         with gr.Row(visible=dev):
-                            toggle = gr.Checkbox(label="Show run details", value=dev, container=False)
+                            toggle = gr.Checkbox(label="Show run details", value=dev,
+                                                 container=False)
                             viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.UI_DEFAULT,
                                                     container=False)
                             viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
