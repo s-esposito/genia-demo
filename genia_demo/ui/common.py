@@ -184,13 +184,16 @@ def _position(run_dir: Path, log: str, blocks):
     return (steps.index(current) if current in steps else 0), steps
 
 
-def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None) -> str:
+def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None, tasks=None) -> str:
     """What the run is doing: its step ("Placing the objects · step 3 of 8"), or before the
-    first one, the last of ``phases`` seen in ``log``."""
+    first one, the last of ``phases`` seen in ``log``, and the loop it is in (``tasks``:
+    ``startup_task``)."""
     phase = "Starting"
     for marker, label in phases:
         if marker in log:
             phase = label
+    if tasks and (startup := startup_task(log, tasks)):
+        phase += f" · {startup[0]} {startup[1]}/{startup[2]}"
     if run_dir is not None and (at := _position(run_dir, log, blocks)):
         index, steps = at
         name = steps[index]
@@ -200,12 +203,13 @@ def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None) -> str:
 
 
 def status_text(finished: bool, returncode, log: str, elapsed: float, phases=(),
-                run_dir=None, blocks=(), labels=None) -> str:
+                run_dir=None, blocks=(), labels=None, tasks=None) -> str:
     """The one-line run status, with an elapsed clock as the liveness cue. ``phases`` are
     ``(log marker, label)`` pairs naming the startup work before the first block; ``labels``
-    name the blocks (``{block: text}``), ``run_dir`` and ``blocks`` count them. A failure
-    says why, in words (``failure_text``)."""
-    phase = _phase(log, phases, run_dir, blocks, labels)
+    name the blocks (``{block: text}``), ``run_dir`` and ``blocks`` count them; ``tasks``, the
+    reported loops, add the one running before the first block. A failure says why, in words
+    (``failure_text``)."""
+    phase = _phase(log, phases, run_dir, blocks, labels, tasks)
     if not finished:
         return f"{phase} · {mmss(elapsed)}"
     if returncode == 0:
@@ -300,6 +304,17 @@ def _block_part(tasks: dict, objects: int) -> float:
     done = seen.index(int(current[1]))   # the objects begun before the current one
     total = max(objects, len(seen))
     return min((done + share(*last[1])) / total, 1.0)
+
+
+def startup_task(log: str, tasks: dict):
+    """Before the run's first step (no step banner in ``log`` yet), its last reported loop
+    while it runs, ``(task, n, total)``; else None. Work a run does before its steps reports
+    there: GenIA's ActionMesh fit of a clip ("Object 1 · ActionMesh: motion"). A finished
+    loop is not shown, so the bar does not stay full through what follows it unreported."""
+    if _BANNER.search(log) or not tasks:
+        return None
+    task, (n, total, stopped) = list(tasks.items())[-1]
+    return None if stopped or not total or n >= total else (task, n, total)
 
 
 def run_progress(run_dir: Path, log: str, tasks: dict, blocks, objects: int = 0) -> float:

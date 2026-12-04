@@ -1379,7 +1379,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         threading.Thread(target=read, daemon=True).start()
         lines, overwrite, log, ended, t0 = [], False, "", False, time.time()
         tasks = {}   # the running block's reported loops: {task: (n, total, stopped)}
-        done = 0.0   # the bar never goes back (a block's next loop may start lower)
+        done = 0.0   # the run's bar never goes back (a block's next loop may start lower)
         viewer = gv.viewer_html(run_dir, dev=dev)   # emitted once; content arrives by manifest
         try:
             while True:
@@ -1412,8 +1412,13 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 rc = returncode() if ended else None
                 gv.write_manifest(run_dir, done=ended, intermediate=intermediate)
                 done = max(done, gc.run_progress(run_dir, log, tasks, method.STEPS, objects))
+                # Before the first step, a loop running there has the bar to itself (ActionMesh's
+                # fit of a clip, each of its stages): the run's own bar starts at its first step.
+                startup = gc.startup_task(log, tasks)
+                bar = startup[1] / startup[2] if startup else done
                 status = gc.status_text(ended, rc, log, time.time() - t0, method.PHASES, run_dir,
-                                        method.STEPS, getattr(method, "STEP_LABELS", None))
+                                        method.STEPS, getattr(method, "STEP_LABELS", None),
+                                        tasks)
                 if done_status and ended and rc == 0:
                     status = done_status
                 per_frame = run_dir / "final" / "gaussians" / "world"   # a clip's, one per frame
@@ -1427,7 +1432,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                        gc.block_progress(run_dir, log, method.NAME, method.STEPS),
                        gr.update(value=_downloads(files) if files else "",
                                  visible=bool(files)), viewer,
-                       gr.update(value="" if ended else gc.progress_bar(done),
+                       gr.update(value="" if ended else gc.progress_bar(bar),
                                  visible=not ended))
                 viewer = gr.skip()
                 if ended:
