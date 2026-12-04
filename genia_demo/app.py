@@ -162,9 +162,10 @@ _CSS = f"""
   border-radius: 12px; background: transparent !important; box-shadow: none !important; }}
 .gradio-container button.add-card:hover, .gradio-container button.add-card.selected {{
   border-color: var(--color-accent) !important; color: var(--color-accent) !important; }}
-/* Example cards keep their own widths and wrap, so every image shows whole (Gradio would
-   stretch a row's children to equal shares). */
-.gradio-container .scene-row {{ flex-wrap: wrap !important; justify-content: flex-start; }}
+/* The cards: one row, scrolled sideways, each at its own width so every image shows whole
+   (Gradio would stretch a row's children to equal shares). */
+.gradio-container .scene-row {{ flex-wrap: nowrap !important; justify-content: flex-start;
+  overflow-x: auto; overflow-y: hidden; padding-bottom: 6px; scrollbar-width: thin; }}
 .gradio-container .scene-row > .scene-cell {{ flex: 0 0 auto !important; min-width: 0 !important;
                                             max-width: 100%; }}
 /* An example's name on its card, as the views are numbered. */
@@ -687,7 +688,16 @@ _predictor = None
 
 # Seconds: a few per view, after ZeroGPU has placed the process's models on the GPU (the
 # first call after a start takes over a minute).
-@gpu(lambda frames_dir, n_frames, *_: 120 + 4 * n_frames)
+def _segment_seconds(frames_dir, n_frames, shape, names, entries):
+    """The GPU time a segmentation asks ZeroGPU for: SAM3 runs one session per name and per
+    clicked object, each over every frame (~1-3 s for one image, ~0.2 s a further frame, on
+    the Space). Short, as it is: ZeroGPU refuses a call asking for more than the visitor's
+    quota left, and queues a long one behind shorter ones."""
+    prompts = len(names or ()) + len(entries or ())
+    return 20 + max(1, prompts) * (3 + n_frames)
+
+
+@gpu(_segment_seconds)
 def _segment_on_gpu(frames_dir, n_frames, shape, names, entries):
     import torch
 
@@ -1024,46 +1034,63 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 running.pop(session)
 
     def prepare(mode, uploads, session, classes, entries, scene_list):
-        """Segment an upload with SAM3 and add it to this session's scenes, selected; the last
-        output says whether it was added."""
+        """Segment an upload with SAM3 and add it to this session's scenes, selected. The
+        last two outputs: whether it was added, and the add panel's line (its progress or
+        why it failed: the selected scene's summary is hidden while the panel is open)."""
+        def refused(why):
+            """Said on the panel's line and in a toast. Not raised: an error would also mark
+            the selected scene's summary (an output here) as failed."""
+            gr.Warning(why)
+            return (*[gr.skip()] * 4, False, f"Error: {why}")
+
         files = sorted(_upload_list(uploads), key=lambda p: _natural_key(Path(p).name))
         if not files:
-            raise gr.Error("Upload the image first." if mode == "image"
-                           else f"Upload the {_view_noun(mode)}s first.")
-        if videos := [f for f in files if _is_video(f)]:
-            if mode != "dynamic" or len(files) > 1:
-                raise gr.Error("Upload one video, or images only.")
-            views = load_clip(videos[0], method.CLIP_FRAMES)
-        else:
-            views = [load_view(f) for f in files]
+            yield refused("Upload the image first." if mode == "image"
+                          else f"Upload the {_view_noun(mode)}s first.")
+            return
+        videos = [f for f in files if _is_video(f)]
+        if videos and (mode != "dynamic" or len(files) > 1):
+            yield refused("Upload one video, or images only.")
+            return
+        try:   # a file it cannot read says so (as gr.Error)
+            views = (load_clip(videos[0], method.CLIP_FRAMES) if videos
+                     else [load_view(f) for f in files])
+        except gr.Error as exc:
+            yield refused(exc.message)
+            return
         if mode != "image" and len(views) < 2:
-            raise gr.Error(f"{modes[mode]} needs at least two {_view_noun(mode)}s.")
+            yield refused(f"{modes[mode]} needs at least two {_view_noun(mode)}s.")
+            return
         if len({v.shape for v in views}) > 1:
-            raise gr.Error("All views must have the same size.")
+            yield refused("All views must have the same size.")
+            return
         names = _names(classes)
         if not names and not _clicked(entries):
-            raise gr.Error("Name the objects (e.g. 'mug, plush toy'), or click them with Adds.")
+            yield refused("Name the objects (e.g. 'mug, plush toy'), or click them with Adds.")
+            return
         scene = time.strftime("upload_%Y%m%d_%H%M%S")
         frames_dir = session_dir(session) / "sam3" / scene
         frames_dir.mkdir(parents=True, exist_ok=True)
         for i, view in enumerate(views):
             Image.fromarray(view).save(frames_dir / f"{i:05d}.png")
         live_latest.pop(session, None)   # this visitor's pending previews give way
-        yield from wait_for_gpu(seg_lock, None, (*[gr.skip()] * 3, _WAITING, False))
+        yield from wait_for_gpu(seg_lock, None, (*[gr.skip()] * 4, False, _WAITING))
         try:
-            yield gr.skip(), gr.skip(), gr.skip(), "Segmenting with SAM3…", False
+            yield *[gr.skip()] * 4, False, "Segmenting with SAM3…"
             masks, index = segmenter.segment(str(frames_dir), len(views), views[0].shape[:2],
                                              names, entries)
         except gr.Error as exc:   # said in the caption too, which still reads "Segmenting…"
-            yield gr.skip(), gr.skip(), gr.skip(), f"Error: {exc.message}", False
+            yield *[gr.skip()] * 4, False, f"Error: {exc.message}"
             return
         finally:
             seg_lock.release()
         if not index:
-            yield gr.skip(), gr.skip(), gr.skip(), "Error: SAM3 found nothing to segment.", False
+            yield (*[gr.skip()] * 4, False, "Error: SAM3 found nothing to segment: name the "
+                   "objects differently, or click them.")
             return
         scene_dir = str(stage(session_dir(session) / "data", mode, scene, views, masks, index))
-        yield scene_dir, scene_list + [scene_dir], *describe(mode, scene_dir), True
+        yield (scene_dir, [scene_dir, *scene_list], *describe(mode, scene_dir), True,   # first
+               "")
 
     def live_masks(mode, frames, session, view, classes, entries, target):
         """``(prompt view, every view, overlays, status, id masks, index)``: SAM3's masks for the prompt as it
@@ -1532,8 +1559,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                                            visible=False)
                                     undo_btn = gr.Button("Undo", size="sm")
                                     clear_btn = gr.Button("Clear clicks", size="sm")
-                            prep_btn = gr.Button("Add to scenes", variant="primary",
-                                                 interactive=False)   # until an upload is read
+                            with gr.Row():
+                                # Back: the panel closes, keeping what is in it for next time.
+                                back_btn = gr.Button("← Back to the scenes", scale=1)
+                                prep_btn = gr.Button("Add to scenes", variant="primary", scale=2,
+                                                     interactive=False)   # until an upload is read
+                            add_note = gr.Markdown("", elem_classes=["add-note"])
                             added = gr.State(False)
                         with gr.Column(scale=3, min_width=320, visible=False) as mask_view:
                             gr.HTML('<div class="field-title">SAM3\'s masks as you prompt: '
@@ -1629,6 +1660,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         clear_btn.click(lambda sh, v, ids: redraw([], sh, v, ids, None), inputs=state,
                         **edit).then(**live).then(**targets)
 
+        back_btn.click(lambda: _adding(False), outputs=[add_open, add_box, scene_box])
+
         def after_add(ok):
             """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
@@ -1638,7 +1671,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
-                       outputs=[selected, scene_list, gallery, status, added]).success(
+                       outputs=[selected, scene_list, gallery, status, added,
+                                add_note]).success(
             after_add, inputs=added, outputs=[add_open, add_box, scene_box, upload, classes,
                                               pts_state, target_state])
         # A newly selected scene sets its settings, and "Play recorded runs" follows both.
