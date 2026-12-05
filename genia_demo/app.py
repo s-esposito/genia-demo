@@ -380,6 +380,44 @@ def _legend(masks, classes) -> str:
     return f"{_count(len(ids), 'object')}: " + " · ".join(chips)
 
 
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+             "ninth", "tenth")
+
+
+def _partial_objects(masks, classes) -> dict[int, str]:
+    """A clip's objects not visible in every frame, ``{id: note}`` ("a second “camel”, seen
+    in 6 of 16 frames"). A dynamic scene takes only objects visible throughout: its motion is
+    fitted from every frame."""
+    notes = {}
+    for key, c in classes.items():
+        seen = sum(bool((m == int(key)).any()) for m in masks)
+        if seen < len(masks):
+            nth = c.get("instance", 1)
+            who = (f"a {_ORDINALS[nth - 1]} “{c['class']}”" if 1 < nth <= len(_ORDINALS)
+                   else f"“{c['class']}” #{nth}" if nth > 1 else f"“{c['class']}”")
+            notes[int(key)] = f"{who}, seen in {seen} of {len(masks)} frames"
+    return notes
+
+
+def _left_out(notes) -> str:
+    """What ``_partial_objects`` found, as the line saying they are left out."""
+    text = "; ".join(notes.values())
+    return (f"{text[0].upper()}{text[1:]}: left out, as a clip's objects must be visible in "
+            "every frame.")
+
+
+def _keep_objects(masks, classes, keep):
+    """``(masks, classes)`` with only the ids in ``keep``, renumbered 1..N in order (each
+    name's instances too)."""
+    lut, kept, counts = np.zeros(256, np.uint8), {}, {}
+    for new_id, old_id in enumerate(sorted(keep), start=1):
+        lut[old_id] = new_id
+        name = classes[str(old_id)]["class"]
+        counts[name] = counts.get(name, 0) + 1
+        kept[str(new_id)] = {"class": name, "instance": counts[name]}
+    return [lut[m] for m in masks], kept
+
+
 def _upload_list(uploads):
     return [uploads] if isinstance(uploads, str) else list(uploads or [])
 
@@ -1108,6 +1146,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             yield (*[gr.skip()] * 4, False, "Error: SAM3 found nothing to segment: name the "
                    "objects differently, or click them.")
             return
+        if mode == "dynamic" and (partial := _partial_objects(masks, index)):
+            if len(partial) == len(index):
+                yield *[gr.skip()] * 4, False, f"Error: {_left_out(partial)}"
+                return
+            masks, index = _keep_objects(masks, index, {int(k) for k in index} - set(partial))
+            gr.Warning(_left_out(partial))
         scene_dir = str(stage(session_dir(session) / "data", mode, scene, views, masks, index))
         yield (scene_dir, [scene_dir, *scene_list], *describe(mode, scene_dir), True,   # first
                "")
@@ -1168,6 +1212,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         note = (f"Error: {error}" if error else _legend(masks, index) if found
                 else f"Nothing found for “{html.escape(', '.join(names))}”." if names
                 else "Nothing found at the clicks.")
+        if found and mode == "dynamic" and (partial := _partial_objects(masks, index)):
+            note += f" · {html.escape(_left_out(partial))}"   # as "Add to scenes" will
         ids = [np.asarray(m, np.uint8) for m in masks] if found else []
         selected = (ids[view] == picked) if (picked := _object_at(ids, target)) else None
         yield (_pt_draw(shown[view], entries, view, selected), shown, shown, note, ids,
