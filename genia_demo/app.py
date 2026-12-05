@@ -41,6 +41,7 @@ SAM3 runs in a child process, started on the first segmentation. On a GPU under
 together); a larger one keeps it, and the method keeps more of its own models loaded too.
 """
 import argparse
+import contextvars
 import functools
 import html
 import json
@@ -1464,7 +1465,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             finally:
                 chunks.put(None)   # always: without it the page would wait forever
 
-        threading.Thread(target=read, daemon=True).start()
+        # In a copy of this request's context: a live run's GPU calls are made from this
+        # thread, and ZeroGPU reads who asks (the visitor's token: their queue priority and
+        # quota) from it. A plain thread starts with an empty one: an anonymous request.
+        threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True).start()
         lines, overwrite, log, ended, t0 = [], False, "", False, time.time()
         tasks = {}   # the running block's reported loops: {task: (n, total, stopped)}
         done = 0.0   # the run's bar never goes back (a block's next loop may start lower)
