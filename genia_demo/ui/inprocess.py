@@ -21,6 +21,7 @@ own and runs in a process of its own, forked from the app's, with its own stop f
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import gc
 import os
 import queue
@@ -159,6 +160,21 @@ class InProcess:
         """Nothing to free between a stage and its run: one process holds both."""
 
 
+def _scheduled(gpu_call, *args):
+    """``gpu_call(*args)``, which ZeroGPU schedules at once: as the visitor whose request this
+    thread's context carries (``app.stream``), at their priority and quota. Their token comes
+    with the request and expires; when it has by then (a long wait for a run slot first), the
+    call is scheduled again as the app's own, anonymously, rather than failing."""
+    try:
+        return gpu_call(*args)
+    except Exception as exc:  # noqa: BLE001 — ZeroGPU's error classes exist only on ZeroGPU
+        if "Expired ZeroGPU proxy token" not in str(exc):
+            raise
+        print("ZeroGPU: the visitor's token expired before the GPU call; asking as the app",
+              flush=True)
+        return contextvars.Context().run(gpu_call, *args)
+
+
 class _Run:
     """One run: ``run`` yields its output and sets ``returncode``; ``stop`` ends it."""
 
@@ -172,7 +188,7 @@ class _Run:
 
     def run(self, overrides):
         try:
-            for chunk in _gpu_run(list(overrides), self._stop_file):
+            for chunk in _scheduled(_gpu_run, list(overrides), self._stop_file):
                 if isinstance(chunk, dict):
                     self.returncode = chunk["returncode"]
                 else:
@@ -203,7 +219,7 @@ class _Stage:
 
         yield "$ " + shlex.join(self.cmd) + "\n"
         try:
-            for chunk in _gpu_stage(self.cmd, self._stop_file):
+            for chunk in _scheduled(_gpu_stage, self.cmd, self._stop_file):
                 if isinstance(chunk, dict):
                     self.returncode = chunk["returncode"]
                 else:

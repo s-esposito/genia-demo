@@ -211,32 +211,35 @@ def _position(run_dir: Path, log: str, blocks):
     return (steps.index(current) if current in steps else 0), steps
 
 
-def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None, tasks=None) -> str:
-    """What the run is doing: its step ("Placing the objects · step 3 of 8"), or before the
-    first one, the last of ``phases`` seen in ``log``, and the loop it is in (``tasks``:
-    ``startup_task``)."""
-    phase = "Starting"
+def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None, tasks=None,
+           shown_tasks=()) -> str:
+    """What the run is doing: its step ("Placing the objects · step 3 of 8") and, while one of
+    ``shown_tasks`` runs, that loop; or before the first step, the last of ``phases`` seen in
+    ``log`` and the loop it is in (``tasks``: ``startup_task``)."""
+    phase, loop = "Starting", startup_task(log, tasks or {})
     for marker, label in phases:
         if marker in log:
             phase = label
-    if tasks and (startup := startup_task(log, tasks)):
-        phase += f" · {startup[0]} {startup[1]}/{startup[2]}"
     if run_dir is not None and (at := _position(run_dir, log, blocks)):
         index, steps = at
         name = steps[index]
         phase = (f"{(labels or {}).get(name) or name.replace('_', ' ').capitalize()} · "
                  f"step {index + 1} of {len(steps)}")
+        loop = shown_tasks and running_task(tasks or {}, shown_tasks)
+    if loop:
+        task, n, total = loop
+        phase += f" · {task} {round(100 * n / total)}%"
     return phase
 
 
 def status_text(finished: bool, returncode, log: str, elapsed: float, phases=(),
-                run_dir=None, blocks=(), labels=None, tasks=None) -> str:
+                run_dir=None, blocks=(), labels=None, tasks=None, shown_tasks=()) -> str:
     """The one-line run status, with an elapsed clock as the liveness cue. ``phases`` are
     ``(log marker, label)`` pairs naming the startup work before the first block; ``labels``
     name the blocks (``{block: text}``), ``run_dir`` and ``blocks`` count them; ``tasks``, the
-    reported loops, add the one running before the first block. A failure says why, in words
-    (``failure_text``)."""
-    phase = _phase(log, phases, run_dir, blocks, labels, tasks)
+    reported loops, add the one running before the first block, or in a block one named in
+    ``shown_tasks`` (parts of loop names). A failure says why, in words (``failure_text``)."""
+    phase = _phase(log, phases, run_dir, blocks, labels, tasks, shown_tasks)
     if not finished:
         return f"{phase} · {mmss(elapsed)}"
     if returncode == 0:
@@ -333,15 +336,22 @@ def _block_part(tasks: dict, objects: int) -> float:
     return min((done + share(*last[1])) / total, 1.0)
 
 
-def startup_task(log: str, tasks: dict):
-    """Before the run's first step (no step banner in ``log`` yet), its last reported loop
-    while it runs, ``(task, n, total)``; else None. Work a run does before its steps reports
-    there: GenIA's ActionMesh fit of a clip ("Object 1 · ActionMesh: motion"). A finished
-    loop is not shown, so the bar does not stay full through what follows it unreported."""
-    if _BANNER.search(log) or not tasks:
+def running_task(tasks: dict, shown=None):
+    """The last reported loop while it runs, ``(task, n, total)``, or None: any loop, or with
+    ``shown``, one whose name contains one of them. A finished loop is not one, so a bar does
+    not stay full through what follows it unreported."""
+    if not tasks:
         return None
     task, (n, total, stopped) = list(tasks.items())[-1]
-    return None if stopped or not total or n >= total else (task, n, total)
+    if stopped or not total or n >= total or (shown and not any(s in task for s in shown)):
+        return None
+    return task, n, total
+
+
+def startup_task(log: str, tasks: dict):
+    """Before the run's first step (no step banner in ``log`` yet), its running loop
+    (``running_task``): the work a run does before its steps reports there."""
+    return None if _BANNER.search(log) else running_task(tasks)
 
 
 def run_progress(run_dir: Path, log: str, tasks: dict, blocks, objects: int = 0) -> float:

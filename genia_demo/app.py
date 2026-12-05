@@ -216,7 +216,8 @@ _CSS = f"""
     width: 100% !important; }}
 }}
 /* A long run's note under Reconstruct. */
-.long-note, .long-note p {{ font-size: 12px; color: var(--body-text-color-subdued); }}
+.long-note, .long-note p, .upload-note, .upload-note p {{ font-size: 12px;
+  color: var(--body-text-color-subdued); }}
 /* A failed run's report button, its note beside it. */
 .gradio-container .report-row {{ align-items: center; gap: 10px; flex-wrap: wrap; }}
 .gradio-container .report-row > * {{ flex: 0 1 auto !important; min-width: 0 !important; }}
@@ -327,6 +328,19 @@ def load_clip(path, n: int):
         raise gr.Error(f"{Path(path).name} could not be read as a video: upload MP4, MOV or "
                        "WebM, or its frames as images.")
     return frames
+
+
+def _clip_note() -> str:
+    """How an uploaded clip becomes frames, said under its upload box (``load_clip``,
+    ``load_view``; the host's ``CLIP_FRAMES``, and ``CLIP_FRAME_RANGE`` when it limits a
+    clip's frames)."""
+    n = method.CLIP_FRAMES
+    span = getattr(method, "CLIP_FRAME_RANGE", None)
+    return (f"A video is read as {n} frames, evenly spaced from its first frame to its last "
+            f"(a 4-second clip: one about every {4 / max(n - 1, 1):.2g} s), so a short clip of one "
+            "motion works best. Frames uploaded as images are used as they are, in file-name "
+            f"order{f' ({span[0]} to {span[1]} of them)' if span else ''}. Each frame is "
+            f"downscaled to at most {MAX_SIDE} px on its long side.")
 
 
 def _is_video(path) -> bool:
@@ -1540,7 +1554,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 bar = startup[1] / startup[2] if startup else done
                 status = gc.status_text(ended, rc, log, time.time() - t0, method.PHASES, run_dir,
                                         method.STEPS, getattr(method, "STEP_LABELS", None),
-                                        tasks)
+                                        tasks, getattr(method, "SHOWN_TASKS", ()))
                 if done_status and ended and rc == 0:
                     status = done_status
                 per_frame = run_dir / "final" / "gaussians" / "world"   # a clip's, one per frame
@@ -1715,6 +1729,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                     file_count="multiple",
                                     file_types=[*_IMAGE_EXTS, *_VIDEO_EXTS],
                                     type="filepath")
+                                gr.Markdown(_clip_note(), elem_classes=["upload-note"])
                             elif mode != "image":
                                 upload = gr.File(
                                     label="Views of one static scene (sorted by filename)",

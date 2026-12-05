@@ -77,6 +77,7 @@ several methods share one Python environment. The warm worker is a child process
 | `VERSION` | Optional. Shown in the footer as `<NAME> demo <VERSION>`, to tell which version a host runs |
 | `MODES`, `DEV_MODES` | Settings offered, `{mode: header label}` (`DEV_MODES` only with `--dev`). Mode names are `image`, `multiview` and `dynamic`: the upload widgets depend on them |
 | `CLIP_FRAMES` | Frames an uploaded video is sampled to, in `dynamic` |
+| `CLIP_FRAME_RANGE` | Optional. `(fewest, most)` frames a clip uploaded as images may have; the upload box's note says so |
 | `options(mode)` | Checkboxes: `(label, info, args if ticked, args if not)` |
 | `choices(mode)` | Menus: `(label, info, {choice: args})`, the first choice the default |
 | `RUN_ARGS` | Overrides added to every run |
@@ -94,6 +95,7 @@ several methods share one Python environment. The warm worker is a child process
 | `stage_seconds(cmd)` | The same for a stage. Needed only when `run_overrides` returns stages |
 | `STEPS` | The step table's `(block, config section)` pairs, in run order |
 | `STEP_LABELS` | Optional. What the status line calls each step, `{block: text}` |
+| `SHOWN_TASKS` | Optional. Parts of `@@progress` loop names a step's status line names while they run, with how far they are |
 | `PHASES` | `(line the run prints, status shown)` pairs for its startup |
 
 ### What the app reads from a run
