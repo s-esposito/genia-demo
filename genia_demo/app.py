@@ -985,6 +985,9 @@ SWEEP_SECONDS = 300
 MAX_AGE_SECONDS = 3600 - SWEEP_SECONDS
 #: A session's folder is deleted again this long after it ended, after its run has stopped.
 FORGET_AGAIN_SECONDS = 30
+#: Typed names are segmented once the typing pauses this long (seconds), not at each
+#: keystroke: each would be a SAM3 call on a word not yet whole ("c", "ca", …).
+TYPING_PAUSE = 0.7
 #: On ZeroGPU, a live run expected to take longer than this (``method.run_estimate``) is
 #: announced as a long one under its Reconstruct button, before it is started.
 LONG_RUN_SECONDS = 300
@@ -1100,6 +1103,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     run_slots = threading.BoundedSemaphore(runner.concurrency)
     seg_lock = threading.Lock() if roomy else run_slots
     live_latest: dict = {}   # session -> its newest live preview request (``live_masks``)
+    # (session, mode) -> the mode's names box text at its latest keystroke, and the names
+    # its last live preview showed (each mode has its own box and images).
+    typed: dict = {}
+    previewed: dict = {}
 
     def wait_for_gpu(lock, session, waiting):
         """Take ``lock`` (the caller releases it), yielding ``waiting`` (the outputs that
@@ -1179,6 +1186,24 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         yield (scene_dir, [scene_dir, *scene_list], *describe(mode, scene_dir), True,   # first
                "")
 
+    def note_typed(mode):
+        """A handler recording each keystroke in ``mode``'s names box: its text, which
+        ``live_typed`` waits to settle."""
+        def note(text, request: gr.Request):
+            typed[request.session_hash, mode] = text
+        return note
+
+    def live_typed(mode, frames, session, view, classes, entries, target):
+        """``live_masks`` for the names box: once the typing pauses (``TYPING_PAUSE``), and
+        only when the names changed (typing "mug, " still names "mug"): a SAM3 call at each
+        keystroke would segment words not yet whole ("c", "ca", …)."""
+        time.sleep(TYPING_PAUSE)
+        key = session, mode
+        if typed.get(key, classes) != classes or _names(classes) == previewed.get(key):
+            yield (gr.skip(),) * 6   # typed on (its own request follows), or nothing new
+            return
+        yield from live_masks(mode, frames, session, view, classes, entries, target)
+
     def live_masks(mode, frames, session, view, classes, entries, target):
         """``(prompt view, every view, overlays, status, id masks, index)``: SAM3's masks for
         the prompt as it stands (names and clicks), on every view at preview size, as "Add to
@@ -1196,6 +1221,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             yield (_pt_draw(frames[view], entries, view), frames, frames,
                    f"Error: the {_view_noun(mode)}s differ in size: SAM3 needs them equal.", [], {})
             return
+        previewed[session, mode] = names   # what the preview now shows, masks or not
         if not names and not _clicked(entries):
             yield (_pt_draw(frames[view], entries, view), frames, frames,
                    "Name the objects, or click them, to see SAM3's masks here.", [], {})
@@ -1227,6 +1253,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                              np.shape(frames[0])[:2], names, entries)
         except gr.Error as exc:
             error = exc.message
+            previewed.pop((session, mode), None)   # the same names, typed again, try again
         finally:
             seg_lock.release()
         found = bool(masks) and any(m.any() for m in masks)
@@ -1329,6 +1356,9 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return
         stop_session(session)
         live_latest.pop(session, None)
+        for per_mode in (typed, previewed):
+            for key in [k for k in list(per_mode) if k[0] == session]:   # a snapshot
+                per_mode.pop(key, None)
         folder = session_root / session
         shutil.rmtree(folder, ignore_errors=True)
         threading.Timer(FORGET_AGAIN_SECONDS, shutil.rmtree, (folder,),
@@ -1752,7 +1782,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         targets = dict(fn=_targets,
                        inputs=[ids_state, index_state, target_state, obj_name, pts_state],
                        outputs=[target_state, target_pick, pt_note, obj_name, remove_btn])
-        classes.input(**live, trigger_mode="always_last").then(**targets)
+        classes.input(note_typed(mode), inputs=classes, queue=False, trigger_mode="multiple",
+                      show_progress="hidden")
+        classes.input(**{**live, "fn": _with_session(live_typed, mode)},
+                      trigger_mode="always_last").then(**targets)
 
         def load_canvas(ups):
             frames, why = _upload_frames(ups)
