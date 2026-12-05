@@ -27,10 +27,11 @@ default.
 
 What a visitor makes stays theirs and temporary: their uploads, SAM3's masks and their runs
 (examples included) go into a folder of their session (``<work-dir>/sessions/<session>``),
-listed only to them, and deleted when the session ends (the tab closes), after
-``CACHE_SECONDS`` untouched, or when the app restarts; Gradio's own copies of uploaded and
-served files are deleted after ``CACHE_SECONDS``. Nothing a visitor makes is recorded or kept:
-the recordings are of the bundled examples only, made offline (``record_examples.py``).
+listed only to them, and deleted when the session ends (the tab closes), at the latest 60 min
+after it was last touched (``MAX_AGE_SECONDS``), or when the app restarts; Gradio's own copies
+of uploaded and served files are deleted within 60 min too. Nothing a visitor makes is recorded
+or kept: the recordings are of the bundled examples only, made offline
+(``record_examples.py``). Gradio's usage telemetry is off.
 
 The 3D view is 3DView (the host's ``submodules/3DView``, built by its ``install.sh``), and
 the look is 3DView's own (``ui/style.py``).
@@ -66,6 +67,10 @@ from genia_demo.ui import report
 from genia_demo.ui import viewer as gv
 from genia_demo.ui.inprocess import InProcess, gpu
 from genia_demo.ui.worker import Worker
+
+# Gradio's usage telemetry (on by default) is off: nothing about the app goes to Gradio's
+# servers. Read as the app's Blocks are made.
+os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
 
 DATA = method.ROOT / "demo" / "data"
 #: From this much GPU memory, SAM3 and every model the method can keep stay loaded between
@@ -972,9 +977,11 @@ _WAITING = "Waiting for the GPU (a run or another segmentation is using it)…"
 #: A session hash as Gradio makes them (it comes from the browser: checked before it names a
 #: folder).
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
-#: Gradio's copies of uploaded and served files older than this are deleted, and so is a
-#: session folder untouched this long (both checked four times as often).
-CACHE_SECONDS = 3600
+#: Nothing a visitor made outlives 60 min (the footer says so): Gradio's copies of uploaded and
+#: served files, and a session folder untouched as long, are deleted once older than
+#: ``MAX_AGE_SECONDS``, checked every ``SWEEP_SECONDS``.
+SWEEP_SECONDS = 300
+MAX_AGE_SECONDS = 3600 - SWEEP_SECONDS
 #: A session's folder is deleted again this long after it ended, after its run has stopped.
 FORGET_AGAIN_SECONDS = 30
 #: On ZeroGPU, a live run expected to take longer than this (``method.run_estimate``) is
@@ -1035,10 +1042,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     shutil.rmtree(session_root, ignore_errors=True)   # what a previous process left behind
 
     def sweep():
-        """Delete every session folder untouched for ``CACHE_SECONDS`` that runs nothing: one
-        whose tab closed without the app hearing of it would otherwise stay until a restart."""
+        """Delete every session folder untouched for ``MAX_AGE_SECONDS`` that runs
+        nothing: one whose tab closed without the app hearing of it would otherwise stay until
+        a restart."""
         while True:
-            time.sleep(CACHE_SECONDS / 4)
+            time.sleep(SWEEP_SECONDS)
             # Snapshots: the request threads change both dicts meanwhile.
             busy = set(list(running)) | {session for session, _ in list(replaying)}
             for folder in session_root.glob("*"):
@@ -1047,7 +1055,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                   default=folder.stat().st_mtime)
                 except OSError:
                     continue
-                if folder.name not in busy and time.time() - touched > CACHE_SECONDS:
+                if folder.name not in busy and time.time() - touched > MAX_AGE_SECONDS:
                     shutil.rmtree(folder, ignore_errors=True)
 
     threading.Thread(target=sweep, daemon=True).start()
@@ -1855,7 +1863,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     first_mode = next(iter(modes))
     with gr.Blocks(title=method.NAME, theme=gc.theme(),
                    css=_CSS + getattr(method, "BRAND_CSS", ""),
-                   delete_cache=(CACHE_SECONDS // 4, CACHE_SECONDS)) as demo:
+                   delete_cache=(SWEEP_SECONDS, MAX_AGE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE, getattr(method, "BRAND", "")):
             if links := getattr(method, "LINKS", ()):   # a method without: none

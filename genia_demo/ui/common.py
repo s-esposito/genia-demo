@@ -95,7 +95,7 @@ def credits(version: str = "", reports: bool = False):
     sent = (" If a run fails, you may send its log and settings (never your images) to the "
             "authors; nothing is sent otherwise." if reports else "")
     return gr.HTML('<div class="app-credits">Your uploads and results are yours alone and '
-                   'temporary: deleted when you close the page, or at the latest ~75 min after '
+                   'temporary: deleted when you close the page, or at the latest 60 min after '
                    f'your last use, and never recorded.{sent}<br>3D view and look: '
                    '<a href="https://github.com/'
                    's-esposito/3DView" target="_blank" rel="noopener noreferrer">3DView</a>'
