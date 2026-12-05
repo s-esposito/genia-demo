@@ -104,11 +104,13 @@ def _gpu_run(overrides, stop_file):
     yield from _streamed(lambda: method.run_in_process(overrides, stop_file))
 
 
-@gpu(lambda cmd: method.stage_seconds(cmd))
-def _gpu_stage(cmd):
+@gpu(lambda cmd, stop_file: method.stage_seconds(cmd))
+def _gpu_stage(cmd, stop_file):
     """A scene's staging command, ``python <script> <args>`` (ActionMesh's fit), run as that
-    script in this process (``_streamed``): on ZeroGPU a process of its own gets no GPU."""
-    yield from _streamed(lambda: _run_script(cmd))
+    script in this process (``_streamed``): on ZeroGPU a process of its own gets no GPU. The
+    method's ``stage_in_process`` runs it when it has one (it can watch ``stop_file``)."""
+    stage = getattr(method, "stage_in_process", None)
+    yield from _streamed(lambda: stage(cmd, stop_file) if stage else _run_script(cmd))
 
 
 def _run_script(cmd) -> int:
@@ -182,21 +184,30 @@ class _Run:
 
 class _Stage:
     """A staging command's run (``_gpu_stage``), as ``ui.worker.Command`` runs one outside
-    ZeroGPU: its output starts with the command line. It cannot be stopped."""
+    ZeroGPU: its output starts with the command line. ``stop`` ends it at its next step when
+    the method runs it (``method.stage_in_process``); otherwise it cannot be stopped."""
 
     def __init__(self, cmd) -> None:
         self.cmd = list(cmd)
         self.returncode: int | None = None
+        self._stop_file = os.path.join(tempfile.gettempdir(), f"genia_stop_{uuid.uuid4().hex}")
 
     def stop(self) -> bool:
-        return False
+        if not hasattr(method, "stage_in_process"):
+            return False
+        open(self._stop_file, "w").close()
+        return True
 
     def run(self):
         import shlex
 
         yield "$ " + shlex.join(self.cmd) + "\n"
-        for chunk in _gpu_stage(self.cmd):
-            if isinstance(chunk, dict):
-                self.returncode = chunk["returncode"]
-            else:
-                yield chunk
+        try:
+            for chunk in _gpu_stage(self.cmd, self._stop_file):
+                if isinstance(chunk, dict):
+                    self.returncode = chunk["returncode"]
+                else:
+                    yield chunk
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self._stop_file)

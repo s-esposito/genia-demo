@@ -43,6 +43,7 @@ import argparse
 import functools
 import html
 import json
+import math
 import multiprocessing
 import os
 import queue
@@ -156,6 +157,10 @@ _CSS = f"""
   background: rgba(0, 0, 0, .62); color: #fff; font-size: 10px; font-weight: 600;
   font-variant-numeric: tabular-nums; line-height: 1.5; pointer-events: none; }}
 .scene-card button, .scene-card .image-frame {{ width: 100%; height: 100%; }}
+/* The canvas fills its box as Gradio's click position assumes ("contain"): its default,
+   scale-down, leaves a smaller image at its own size, and every click lands off. */
+.gradio-container .mask-canvas img {{ object-fit: contain !important; width: 100%;
+  height: 100%; }}
 .scene-card img {{ object-fit: contain !important; width: 100%; height: 100%; }}
 /* "Add your own": a dashed card of the examples' height. */
 .gradio-container button.add-card {{ width: {_CARD_PX}px; height: {_CARD_PX}px;
@@ -167,7 +172,8 @@ _CSS = f"""
 /* The cards: one row, scrolled sideways, each at its own width so every image shows whole
    (Gradio would stretch a row's children to equal shares). */
 .gradio-container .scene-row {{ flex-wrap: nowrap !important; justify-content: flex-start;
-  overflow-x: auto; overflow-y: hidden; padding-bottom: 6px; scrollbar-width: thin; }}
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+  padding: 8px 10px 14px; margin: -8px -10px -14px; }}   /* room for the cards' shadows */
 .gradio-container .scene-row > .scene-cell {{ flex: 0 0 auto !important; min-width: 0 !important;
                                             max-width: 100%; }}
 /* An example's name on its card, as the views are numbered. */
@@ -198,6 +204,13 @@ _CSS = f"""
 .gradio-container .gallery-tabs > button.gallery-tab.primary {{
   color: var(--color-accent) !important; border-bottom-color: var(--color-accent) !important; }}
 .gradio-container .gallery-tabs > button.gallery-tab:disabled {{ opacity: .45; }}
+/* On a phone the gallery's title takes its own line, the tabs one line under it. */
+@media (max-width: 520px) {{
+  div.gallery-tabs.gallery-tabs > div:first-child {{ flex-basis: 100% !important;
+    width: 100% !important; }}
+}}
+/* A long run's note under Reconstruct. */
+.long-note, .long-note p {{ font-size: 12px; color: var(--body-text-color-subdued); }}
 /* A failed run's report button, its note beside it. */
 .gradio-container .report-row {{ align-items: center; gap: 10px; flex-wrap: wrap; }}
 .gradio-container .report-row > * {{ flex: 0 1 auto !important; min-width: 0 !important; }}
@@ -964,8 +977,9 @@ _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CACHE_SECONDS = 3600
 #: A session's folder is deleted again this long after it ended, after its run has stopped.
 FORGET_AGAIN_SECONDS = 30
-#: On ZeroGPU, a live run that asks for more GPU time than this is announced as a long one.
-LONG_RUN_SECONDS = 360
+#: On ZeroGPU, a live run expected to take longer than this (``method.run_estimate``) is
+#: announced as a long one under its Reconstruct button, before it is started.
+LONG_RUN_SECONDS = 300
 
 
 def _with_session(fn, mode):
@@ -1259,6 +1273,33 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         can = bool(playable(mode, scene_dir, extra, controls[:n], controls[n:]))
         return gr.update(interactive=can, value=can and wanted)
 
+    def long_run_note(mode, scene_dir, play, extra, *controls):
+        """The note under Reconstruct (on ZeroGPU, for a method with ``run_estimate``): a live
+        run of the selected scene with these settings that is expected to be long, said
+        before it starts, with what makes it long and what to do instead."""
+        hidden = gr.update(visible=False)
+        n = len(method.options(mode))
+        ticked, picked = controls[:n], controls[n:]
+        if (not in_process or not scene_dir or not hasattr(method, "run_estimate")
+                or (play and playable(mode, scene_dir, extra, ticked, picked))):
+            return hidden
+        try:
+            overrides, stage = method.run_overrides(
+                mode, Path(scene_dir).parents[1], Path(scene_dir).name, False,
+                settings_args(mode, ticked, picked))
+        except ValueError:
+            return hidden   # said when it is run
+        seconds, why = method.run_estimate(overrides, stage)
+        if seconds <= LONG_RUN_SECONDS:
+            return hidden
+        tips = [t for t in (getattr(method, "LONG_RUN_TIP", ""),
+                            (f"[run the demo on your own GPU]({method.LOCAL_DEMO_URL})"
+                             if getattr(method, "LOCAL_DEMO_URL", "") else "")) if t]
+        return gr.update(visible=True, value=(
+            f"**A long run: ~{math.ceil(seconds / 60)} min** ({why}). On this shared GPU it may be "
+            "stopped before it ends, or refused when your daily GPU time is short."
+            + (f" {', or '.join(tips)}." if tips else "")))
+
     def stop_session(session) -> bool:
         """Stop ``session``'s live run and replays (never another's); whether any was going."""
         stops = [running.get(session)] + [p.stop for m in modes
@@ -1325,13 +1366,6 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                      *shlex.split(extra or "")])
             except ValueError as exc:
                 raise gr.Error(str(exc)) from exc
-            if in_process:   # a long ZeroGPU run, said before it takes the visitor's GPU time
-                seconds = method.gpu_seconds(overrides) + (method.stage_seconds(stage) if stage
-                                                           else 0)
-                if seconds > LONG_RUN_SECONDS:
-                    gr.Warning(f"A long run: up to ~{round(seconds / 60)} min of GPU time. "
-                               "ZeroGPU limits each visitor's daily GPU time, so it may refuse "
-                               "the run; signing in to Hugging Face gives more.", duration=20)
             # The staging command first (ActionMesh's fit of a dynamic scene), on its own: below
             # ROOMY_GPU_GIB it would not fit beside the warm worker, which the run starts again.
             stage = stage and runner.new_stage(stage)
@@ -1565,6 +1599,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             show_share_button=False, elem_classes=["scene-tiles"])
                         status = gr.Markdown(init_status, elem_classes=["scene-summary"])
                         run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
+                        long_note = gr.Markdown(visible=False, elem_classes=["long-note"])
                         gr.HTML('<div class="section-title">Settings</div>', padding=False)
                         with gr.Column(elem_classes=["controls-tile"]):
                             first_recorded = bool(recorded(mode, first))
@@ -1798,6 +1833,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         selected.change(functools.partial(scene_settings, mode), inputs=selected,
                         outputs=controls, queue=False).then(**box)
         gr.on([c.change for c in (*controls, extra)], **box)
+        gr.on([selected.change, play_recorded.change, *(c.change for c in controls)],
+              functools.partial(long_run_note, mode),
+              inputs=[selected, play_recorded, extra, *controls], outputs=long_note,
+              queue=False)
         # A failed run offers its report (when the host can send one): the visitor's choice.
         run_status.change(lambda text: (gr.update(visible=report.enabled() and
                                                   text.startswith("Failed")),
@@ -1819,7 +1858,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                    delete_cache=(CACHE_SECONDS // 4, CACHE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE, getattr(method, "BRAND", "")):
-            pass
+            if links := getattr(method, "LINKS", ()):   # a method without: none
+                gr.HTML(gc.header_links(links), padding=False)
         if gpu := gpu_error():
             gr.Markdown(f"> ⚠️ **{gpu}**")
         with gr.Row(elem_classes=["gallery-tabs"]):   # the title, then the modes as its tabs

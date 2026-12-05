@@ -301,22 +301,21 @@ CSS = """
 .gradio-container .app-header-nav > * { width: auto !important; min-width: 0 !important; }
 .gradio-container .app-header > * { flex: 0 1 auto !important; }
 .gradio-container .app-header-nav > * { flex: 0 0 auto !important; }
-/* The modes as 3DView's segmented control: a track, the selected one a raised thumb in
-   the accent colour. */
+/* The method's links (``method.LINKS``), on the right: pill buttons, an icon and a label. */
 .gradio-container .app-header .app-header-nav {
-  margin-left: auto; display: flex; gap: 0; flex-wrap: nowrap; padding: 3px;
-  border-radius: 99em; background: color-mix(in srgb, $INPUT 55%, transparent); box-shadow: var(--glass-shadow-sm);
+  margin-left: auto; display: flex; flex-wrap: nowrap; align-items: center;
 }
-.gradio-container .app-header-nav button {
-  white-space: nowrap; border-radius: 99em; padding: 5px 16px; box-shadow: none;
-  background: transparent; color: $TEXT; font-weight: 500;
+.header-links { display: flex; gap: 8px; align-items: center; }
+.header-links a.header-link {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px;
+  border-radius: 99em; white-space: nowrap; font-size: 13px; font-weight: 600;
+  line-height: 1; color: $TEXT; text-decoration: none;
+  background: color-mix(in srgb, $INPUT 55%, transparent);
+  box-shadow: var(--glass-shadow-sm); transition: color .15s ease, background .15s ease;
 }
-.gradio-container .app-header-nav button:hover { color: $ACCENT; background: transparent;
-  transform: none; box-shadow: none; }
-.gradio-container .app-header-nav button.primary {
-  background: color-mix(in srgb, $TEXT 16%, transparent); color: $ACCENT;
-  box-shadow: var(--glass-shadow-sm);
-}
+.header-links a.header-link:hover { color: $ACCENT;
+  background: color-mix(in srgb, $TEXT 10%, transparent); }
+.header-links a.header-link svg { flex: none; }
 
 /* On a phone the title wraps and the header scrolls away. (Inside @media, Gradio keeps only
    its own prefixed copy of a rule: a selector must not name .gradio-container.) */
@@ -324,7 +323,13 @@ CSS = """
   div.app-header.app-header { position: static; }
   .app-header .app-header-title { white-space: normal; }
   div.app-header.app-header .app-header-nav { margin-left: 0 !important; max-width: 100%; }
-  div.app-header .app-header-nav button { padding: 5px 11px; }
+}
+/* Below 900 px the links are icons only (their label kept for screen readers), so they stay
+   on the title's line. */
+@media (max-width: 900px) {
+  .header-links a.header-link { padding: 0 9px; }
+  .header-links a.header-link span { position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip: rect(0 0 0 0); }
 }
 
 /* Gradio's container hides its overflow, which would make it, not the window, what the
