@@ -1056,6 +1056,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     replaying: dict = {}
     thumb_root = work_dir / "thumbs"   # the bundled scenes' (each session's are its own)
     replay_root = work_dir / "replays"   # demo/record_examples.py writes them
+    recordings = getattr(method, "RECORDINGS", True)   # False: every run is live
     session_root = work_dir / "sessions"
     shutil.rmtree(session_root, ignore_errors=True)   # what a previous process left behind
 
@@ -1287,7 +1288,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         """Whether a bundled example scene has a recording of its inputs as they are: here,
         or published (the method's ``REPLAYS_URL``, fetched, and checked, when first
         played)."""
-        if not scene_dir or Path(scene_dir).parent != DATA / mode:
+        if not recordings or not scene_dir or Path(scene_dir).parent != DATA / mode:
             return False
         scene = Path(scene_dir).name
         if root := replay_mod.recording(replay_root, mode, scene):
@@ -1677,7 +1678,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                        for label, info, names in method.choices(mode)]
                             play_recorded = gr.Checkbox(
                                 label="Play recorded runs", value=first_recorded,
-                                interactive=first_recorded, elem_classes=["play-recorded"],
+                                interactive=first_recorded, visible=recordings,
+                                elem_classes=["play-recorded"],
                                 info="The example's recorded run, in ~15 s and without a GPU.")
                             play_wanted = gr.State(True)   # the visitor's tick, kept while grayed
                             with gr.Accordion("Advanced", open=False, elem_classes=["advanced"]):
