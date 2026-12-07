@@ -1960,14 +1960,16 @@ def main():
     parser.add_argument("--share", action="store_true")
     parser.add_argument("--intermediate", action="store_true",
                         help="tick 'Show intermediate results' by default: the 3D view follows "
-                             "each step (unticked: the inputs, then the result)")
+                             "each step (unticked: the inputs, then the result); a method's "
+                             "SHOW_INTERMEDIATE = True does so on every launch")
     parser.add_argument("--in-process", action="store_true",
                         help="run the method in this process, not a worker (ZeroGPU)")
     args = parser.parse_args()
     work_dir = Path(args.work_dir).resolve()
     # No limit: the GPU's work takes turns by itself (``run_slots``, ``seg_lock``).
     build_demo(work_dir, dev=args.dev, in_process=args.in_process,
-               show_intermediate=args.intermediate).queue(
+               show_intermediate=args.intermediate
+               or getattr(method, "SHOW_INTERMEDIATE", False)).queue(
         default_concurrency_limit=None).launch(
         server_name=args.host, server_port=args.port, share=args.share,
         allowed_paths=[str(work_dir), str(gv.VIEWER_PAGE.parent), gv.bundle_root()])

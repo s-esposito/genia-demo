@@ -85,6 +85,7 @@ several methods share one Python environment. The warm worker is a child process
 | `ENTRY` | What the worker runs, as `python <ENTRY> <overrides>` (`-m <package>` or a script) |
 | `REPLAYS_URL` | Where recordings of the examples are fetched from, or empty |
 | `RECORDINGS` | Optional. `False`: every run is live, and the page offers no "Play recorded runs" (a method with no recorded examples yet) |
+| `SHOW_INTERMEDIATE` | Optional. `True`: "Show intermediate results" starts ticked (as `--intermediate` does for one launch) |
 | `RECORDED_OPTIONS` | Labels of the `OPTIONS` the examples are recorded with ticked (optional) |
 | `DEFAULT_ON`, `ADVANCED_OPTIONS` | Optional. Labels of the `OPTIONS` that start ticked, and of those shown under "Advanced" |
 | `LOW_VRAM_BELOW_GIB` | Below this much free GPU memory, Auto low-VRAM is on |
