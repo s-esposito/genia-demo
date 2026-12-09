@@ -253,7 +253,7 @@ def status_text(finished: bool, returncode, log: str, elapsed: float, phases=(),
 _KNOWN_FAILURES = (
     (r"ZeroGPUTaskAborted|GPU task aborted|exceeding its requested duration",
      "It needed more GPU time than it was given, and ZeroGPU stopped it. A scene with fewer "
-     "objects or views takes less, as does a run without Full quality."),
+     "objects or views takes less, as does a run without Test-time refinement."),
     (r"OutOfMemoryError|CUDA out of memory|CUBLAS_STATUS_ALLOC_FAILED",
      "The GPU ran out of memory. A scene with fewer objects or views needs less, as does "
      "Low-VRAM mode (under Advanced)."),
