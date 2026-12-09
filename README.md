@@ -87,7 +87,7 @@ several methods share one Python environment. The warm worker is a child process
 | `RECORDINGS` | Optional. `False`: every run is live, and the page offers no "Play recorded runs" (a method with no recorded examples yet) |
 | `SHOW_INTERMEDIATE` | Optional. `True`: "Show intermediate results" starts ticked (as `--intermediate` does for one launch) |
 | `RECORDED_OPTIONS` | Labels of the `OPTIONS` the examples are recorded with ticked (optional) |
-| `DEFAULT_ON`, `ADVANCED_OPTIONS` | Optional. Labels of the `OPTIONS` that start ticked, and of those shown under "Advanced" |
+| `DEFAULT_ON`, `ADVANCED_OPTIONS` | Optional. Labels of the `OPTIONS` that start ticked, and of those (and of the `choices` menus) shown under "Advanced" |
 | `LOW_VRAM_BELOW_GIB` | Below this much free GPU memory, Auto low-VRAM is on |
 | `run_overrides(mode, data_root, scene, low_vram, args)` | `(overrides, stage)`: one run's overrides, and a command to run before it (or `None`) |
 | `worker_overrides(roomy)` | Overrides added to every run of the warm worker |

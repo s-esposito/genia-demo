@@ -386,6 +386,30 @@ def _all_written(colmap_dir: Path, models: list[Path]) -> bool:
     return {f.name for f in (colmap_dir / "images").glob("*")} <= listed
 
 
+#: The host's file beside its COLMAP model: ``{"min": [x, y, z], "max": [x, y, z]}``, the
+#: objects' extent in the model's frame (the scene's own, R3).
+OBJECT_BOUNDS_FILE = "object_bounds.json"
+
+
+def _home_view(colmap_dir: Path) -> list[dict]:
+    """A ``setView`` framing the objects alone, from the host's ``OBJECT_BOUNDS_FILE``: the
+    view the viewer opens on and "Fit view" returns to. Its own fit takes everything loaded,
+    background cloud and camera frustums included, so the objects can end up small in a
+    corner. Same direction as that fit: from above, diagonally, at 0.6 of the box's diagonal
+    along each axis. That offset is ``(d, d, d)`` in the upright display, which turns the
+    scene 180 degrees about x, so ``(d, -d, -d)`` here. Nothing without the file."""
+    try:
+        bounds = json.loads((colmap_dir / OBJECT_BOUNDS_FILE).read_text())
+        lo, hi = [float(v) for v in bounds["min"]], [float(v) for v in bounds["max"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    center = [(a + b) / 2 for a, b in zip(lo, hi)]
+    d = 0.6 * max(sum((b - a) ** 2 for a, b in zip(lo, hi)) ** 0.5, 1e-3)
+    return [{"type": "setView", "id": f"view-{colmap_dir.parent.name}",
+             "position": [c + d * s for c, s in zip(center, (1, -1, -1))],
+             "target": center}]
+
+
 def _cameras(colmap_dir: Path) -> list[dict]:
     """The cameras + depth cloud of a colmap dir: its ``loadColmap`` model, or a clip's
     per-frame models as ONE temporal item. Nothing until the export is whole: the page
@@ -393,10 +417,11 @@ def _cameras(colmap_dir: Path) -> list[dict]:
     models = _sparse_models(colmap_dir)
     if not models or not _all_written(colmap_dir, models):
         return []
+    view = _home_view(colmap_dir)
     if len(models) == 1:
-        return [_colmap_source(colmap_dir, models[0], "cameras")]
-    return [_temporal_group([_colmap_source(colmap_dir, m, _frame_label(m)) for m in models],
-                            "frames")]
+        return [*view, _colmap_source(colmap_dir, models[0], "cameras")]
+    return [*view, _temporal_group([_colmap_source(colmap_dir, m, _frame_label(m))
+                                    for m in models], "frames")]
 
 
 def _sources_for(run_dir: Path, complete: bool,

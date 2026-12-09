@@ -1673,9 +1673,22 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             for i in range(len(specs)):
                                 if not advanced[i]:
                                     option(i)
-                            choices = [gr.Dropdown(list(names), value=next(iter(names)),
-                                                   label=label, info=info)
-                                       for label, info, names in method.choices(mode)]
+                            menus = method.choices(mode)
+                            choices = [None] * len(menus)
+
+                            def choice(i):
+                                label, info, names = menus[i]
+                                choices[i] = gr.Dropdown(list(names), value=next(iter(names)),
+                                                         label=label, info=info)
+
+                            in_advanced = [label in getattr(method, "ADVANCED_OPTIONS", ())
+                                           for label, *_ in menus]
+                            for i in range(len(menus)):
+                                if not in_advanced[i]:
+                                    choice(i)
+                            intermediate = gr.Checkbox(
+                                label="Show intermediate results", value=show_intermediate,
+                                info="Each step in the 3D view as it comes.")
                             play_recorded = gr.Checkbox(
                                 label="Play recorded runs", value=first_recorded,
                                 interactive=first_recorded, visible=recordings,
@@ -1686,9 +1699,9 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 for i in range(len(specs)):
                                     if advanced[i]:
                                         option(i)
-                                intermediate = gr.Checkbox(
-                                    label="Show intermediate results", value=show_intermediate,
-                                    info="Each step in the 3D view as it comes.")
+                                for i in range(len(menus)):
+                                    if in_advanced[i]:
+                                        choice(i)
                                 low_vram = gr.Dropdown(
                                     [("Auto (from the free GPU memory)", "auto"), ("On", "on"),
                                      ("Off", "off")],
