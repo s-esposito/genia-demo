@@ -185,7 +185,7 @@ class Worker:
         while True:
             text = pending + reader.drain(timeout=0.5)
             pending = ""
-            if not self._ready and READY in text:   # warm-up output is the app's, not the run's
+            if not self._ready and READY in text:   # the warm-up ends here: the rest is the run's
                 self._ready = True
                 text = text.split(READY, 1)[1].lstrip("\n")
             if RUN_END in text:

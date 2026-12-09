@@ -8,7 +8,8 @@
     python demo/record_examples.py --work-dir DIR --force
     python demo/record_examples.py --trim                # older recordings down to replay.KEEP
 
-Each recording is one run of the app's default recipe (no run option ticked) on this
+Each recording is one run with the recordings' settings (``method.RECORDED_OPTIONS`` ticked,
+every menu on its default) on this
 machine's GPU, through the app's warm worker, written to ``<work-dir>/replays/`` (the app's
 work dir, default ``results/demo_app``). An existing recording is kept unless ``--force``.
 A scene that needs staging first (a dynamic one's ActionMesh fit) is staged before, outside
@@ -63,6 +64,8 @@ def main():
                 [*key["settings"], *method.RUN_ARGS, *worker.warm,
                  f"output.output_dir={run_dir}"])
             if stage:
+                if not roomy:
+                    worker.stop()   # as the app does: the stage does not fit beside it
                 stage = worker.new_stage(stage)
                 for chunk in stage.run():
                     print(chunk, end="", flush=True)

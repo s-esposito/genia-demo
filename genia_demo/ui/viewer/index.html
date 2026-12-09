@@ -18,8 +18,9 @@
       splats only at the end, and posting just the ids not posted before ADDS them to the
       live scene; reloading this page would drop the scene and the viewpoint the user set.
 
-      `sources` are 3DView messages, posted as they are: `loadColmap` (point cloud +
-      camera frustums) and `addAsset` (mesh, 3DGS splats, tracks). Everything else is
+      `sources` are 3DView messages, posted as they are: `setView` (the home view),
+      `loadColmap` (point cloud + camera frustums), `addAsset` (mesh, 3DGS splats, tracks)
+      and `addGroup` (a clip's per-frame items as one). Everything else is
       3DView's API too: `configure`, `removeItem`, `setItemVisible`, `setTransform`.
     -->
     <style>
@@ -116,7 +117,7 @@
 
         const POLL_MS = 1500;
         const POSES_MS = 500;
-        // Labels set by demo/ui/viewer.py (VOXEL_GRID_LABEL, POSE_CUBES_LABEL, and the
+        // Labels set by genia_demo/ui/viewer.py (VOXEL_GRID_LABEL, POSE_CUBES_LABEL, and the
         // label its _splat_sources gives FINAL's world splats): they MUST match.
         const VOXEL_GRID_LABEL = "voxel grid";
         const POSE_CUBES_LABEL = "pose cubes";

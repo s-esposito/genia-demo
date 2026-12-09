@@ -9,8 +9,8 @@ ZeroGPU they are placed on the GPU at import, as it asks), and each run is one c
 decorated ``_gpu_run``, for the GPU time ``method.gpu_seconds`` asks for. Anything else, a
 recorded example's replay included, never requests a GPU.
 
-``InProcess`` has ``Worker``'s interface (``warm``, ``start``, ``concurrency``,
-``new_run``), so the app follows either the same way. Outside ZeroGPU (no ``spaces``
+``InProcess`` has ``Worker``'s interface (``warm``, ``start``, ``stop``, ``concurrency``,
+``new_run``, ``new_stage``), so the app follows either the same way. Outside ZeroGPU (no ``spaces``
 package) the decorator does nothing and the run simply happens in the app's process. A run
 here cannot be killed: its ``stop`` creates the run's stop file, which the method watches
 (``method.run_in_process``) and ends the run at its next step.
@@ -148,7 +148,8 @@ class InProcess:
         """Load what the method keeps loaded (once; blocking: on ZeroGPU at start-up)."""
         if not self._loaded:
             self._loaded = True
-            method.warmup(self.warm)
+            if hasattr(method, "warmup"):
+                method.warmup(self.warm)
 
     def new_run(self) -> "_Run":
         return _Run()

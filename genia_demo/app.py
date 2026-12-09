@@ -4,8 +4,8 @@
 """The demo app: pick or upload a scene, mask its objects with SAM3, reconstruct it.
 
     python demo/app.py                    # http://127.0.0.1:7860
-    python demo/app.py --dev              # also the step table, the log, the run's files and
-                                          # the method's DEV_MODES
+    python demo/app.py --dev              # also the step table, the log, the Low-VRAM menu,
+                                          # extra overrides and the method's DEV_MODES
     python demo/app.py --share            # also a public Gradio link
     python demo/app.py --work-dir DIR     # sessions and recordings (default: results/demo_app)
     python demo/app.py --in-process       # the method in this process (ZeroGPU), no worker
@@ -22,8 +22,8 @@ as the app starts and keeps them between runs, so a click starts reconstructing 
 The 3D view shows the input cameras and depth cloud as soon as preprocessing has run, then
 the reconstruction. For a bundled example with a recorded run (``demo/record_examples.py``,
 into ``<work-dir>/replays``) Reconstruct plays that recording instead, in ~15 s and without
-a GPU, unless **Play recorded runs** is unticked or a run option or choice is off its
-default.
+a GPU, unless **Play recorded runs** is unticked or a run option or choice differs from the
+recording's.
 
 What a visitor makes stays theirs and temporary: their uploads, SAM3's masks and their runs
 (examples included) go into a folder of their session (``<work-dir>/sessions/<session>``),
@@ -99,7 +99,7 @@ _CARD_PX = 112         # height of an example-scene card; its width follows the 
 LOG_LINES = 200
 #: Where the run's output splits into lines: after "\n", or after a "\r" not followed by "\n".
 _LINE_END = re.compile(r"(?<=\n)|(?<=\r)(?!\n)")
-#: Outline thickness of a mask preview in DISPLAYED pixels, in a `_TILE_PX` tile.
+#: Outline thickness of a mask preview in DISPLAYED pixels.
 _OUTLINE_PX = 2
 #: Display height of the first-view canvas in "Add your own".
 _CANVAS_PX = 440
@@ -114,8 +114,6 @@ _SELECTED_MAX_PX = 340
 #: Mask outlines are drawn for an image shown at least this big: thinner ones would vanish in
 #: the enlarged view, thicker ones cover a small tile.
 _OUTLINE_MIN_SHOWN_PX = 256
-# Upload-preview tiles at a fixed size (Gradio's grid makes one image fill a wide column).
-_TILE_PX = 150
 _GALLERY_PX = 170
 _CSS = f"""
 /* The selected scene: every view whole, in as many columns as their number asks (_columns),
@@ -363,7 +361,7 @@ def _fit(im: Image.Image, size=None, resample=Image.BILINEAR, max_side=_PREVIEW_
     return im if im.size == size else im.resize(size, resample)
 
 
-def _instance_borders(ids: np.ndarray, shown_px: int = _TILE_PX) -> np.ndarray:
+def _instance_borders(ids: np.ndarray, shown_px: int) -> np.ndarray:
     """True on the object side of every instance boundary: an outline per instance, about
     ``_OUTLINE_PX`` thick where the image is shown ``shown_px`` on its long side."""
     from scipy.ndimage import grey_dilation, grey_erosion
@@ -377,7 +375,7 @@ def _columns(n: int) -> int:
     return 1 if n == 1 else 2 if n <= 4 else 3 if n <= 9 else 4
 
 
-def _preview(rgb_path: Path, mask_path: Path, shown_px: int = _TILE_PX):
+def _preview(rgb_path: Path, mask_path: Path, shown_px: int):
     """``(overlay, ids)``: the RGB outlined in its instances' palette colours, and the ids."""
     rgb_im = _fit(Image.open(rgb_path).convert("RGB"))
     mask_im = _fit(Image.open(mask_path), rgb_im.size, Image.NEAREST)
@@ -606,9 +604,7 @@ def _pt_draw(base, entries, view: int = 0, selected=None):
     r = max(3, round(min(im.size) * _MARKER_FRAC))
     w = max(2, r // 3)
     for e in entries or []:
-        if e["view"] != view:
-            continue
-        if e.get("remove"):
+        if e["view"] != view or e.get("remove"):
             continue
         for (rx, ry), label in zip(e["points"], e["labels"], strict=True):
             x, y = rx * im.width, ry * im.height
@@ -776,8 +772,8 @@ _segmented = False
 
 
 def _segment_seconds(frames_dir, n_frames, shape, names, entries):
-    """The GPU time a segmentation asks ZeroGPU for: SAM3 runs one session per name and per
-    clicked object, each over every frame (~1-3 s for one image, ~0.2 s a further frame, on
+    """The GPU time a segmentation asks ZeroGPU for: SAM3 runs one session per name, one for
+    the new objects and one for the refinement clicks, each over every frame (~1-3 s for one image, ~0.2 s a further frame, on
     the Space). As short as that allows: ZeroGPU refuses a call asking for more than the
     visitor's quota left, and queues a long one behind shorter ones."""
     prompts = len(names or ()) + len(entries or ())
@@ -984,10 +980,10 @@ def describe(mode: str, scene_dir):
 
 # --- the app -----------------------------------------------------------------------------
 
-#: The status of a request waiting for other GPU work to end.
 #: A failed run's report button (``ui/report.py``), and the note beside it.
 _REPORT = "Send this error to the authors"
 _REPORT_NOTE = "Sends the run's log and settings (never your images), to help fix it. Optional."
+#: The status of a request waiting for other GPU work to end.
 _WAITING = "Waiting for the GPU (a run or another segmentation is using it)…"
 #: A session hash as Gradio makes them (it comes from the browser: checked before it names a
 #: folder).
@@ -1038,7 +1034,8 @@ def new_runner(roomy: bool, in_process: bool = False):
 
 def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                show_intermediate: bool = False) -> gr.Blocks:
-    """``dev`` adds the step table, the log and the run's files (and toggles to hide them);
+    """``dev`` adds the step table and the log (and toggles to hide them), the Low-VRAM menu
+    (without it, Auto) and the extra-overrides box;
     ``in_process`` runs the method in this process (ZeroGPU), not in a worker process.
     ``method.DEV_MODES`` are offered with ``dev``. ``show_intermediate``: the "Show
     intermediate results" box's default."""
@@ -1067,7 +1064,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         while True:
             time.sleep(SWEEP_SECONDS)
             # Snapshots: the request threads change both dicts meanwhile.
-            busy = set(list(running)) | {session for session, _ in list(replaying)}
+            busy = set(running) | {session for session, _ in list(replaying)}
             for folder in session_root.glob("*"):
                 try:   # forget() may be deleting the same folder
                     touched = max((f.stat().st_mtime for f in folder.rglob("*")),
@@ -1343,7 +1340,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         seconds, why = method.run_estimate(overrides, stage)
         if seconds <= LONG_RUN_SECONDS:
             return hidden
-        tips = [t for t in (getattr(method, "LONG_RUN_TIP", ""),
+        tip = getattr(method, "long_run_tip", lambda _: getattr(method, "LONG_RUN_TIP", ""))
+        tips = [t for t in (tip(overrides),
                             (f"[run the demo on your own GPU]({method.LOCAL_DEMO_URL})"
                              if getattr(method, "LOCAL_DEMO_URL", "") else "")) if t]
         return gr.update(visible=True, value=(
@@ -1661,31 +1659,23 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         with gr.Column(elem_classes=["controls-tile"]):
                             first_recorded = bool(recorded(mode, first))
                             ticks = recorded_ticks(mode) if first_recorded else default_ticks(mode)
-                            specs = method.options(mode)
-                            advanced = [label in getattr(method, "ADVANCED_OPTIONS", ())
-                                        for label, *_ in specs]
-                            options = [None] * len(specs)
+                            specs, menus = method.options(mode), method.choices(mode)
+                            options, choices = [None] * len(specs), [None] * len(menus)
+                            advanced = set(getattr(method, "ADVANCED_OPTIONS", ()))
 
-                            def option(i):
-                                options[i] = gr.Checkbox(label=specs[i][0], value=ticks[i],
-                                                         info=specs[i][1])
+                            def place(under_advanced: bool):
+                                """The option boxes and choice menus in (or out of) Advanced."""
+                                for i, (label, info, *_) in enumerate(specs):
+                                    if (label in advanced) == under_advanced:
+                                        options[i] = gr.Checkbox(label=label, value=ticks[i],
+                                                                 info=info)
+                                for i, (label, info, names) in enumerate(menus):
+                                    if (label in advanced) == under_advanced:
+                                        choices[i] = gr.Dropdown(
+                                            list(names), value=next(iter(names)),
+                                            label=label, info=info)
 
-                            for i in range(len(specs)):
-                                if not advanced[i]:
-                                    option(i)
-                            menus = method.choices(mode)
-                            choices = [None] * len(menus)
-
-                            def choice(i):
-                                label, info, names = menus[i]
-                                choices[i] = gr.Dropdown(list(names), value=next(iter(names)),
-                                                         label=label, info=info)
-
-                            in_advanced = [label in getattr(method, "ADVANCED_OPTIONS", ())
-                                           for label, *_ in menus]
-                            for i in range(len(menus)):
-                                if not in_advanced[i]:
-                                    choice(i)
+                            place(False)
                             intermediate = gr.Checkbox(
                                 label="Show intermediate results", value=show_intermediate,
                                 info="Each step in the 3D view as it comes.")
@@ -1696,17 +1686,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 info="The example's recorded run, in ~15 s and without a GPU.")
                             play_wanted = gr.State(True)   # the visitor's tick, kept while grayed
                             with gr.Accordion("Advanced", open=False, elem_classes=["advanced"]):
-                                for i in range(len(specs)):
-                                    if advanced[i]:
-                                        option(i)
-                                for i in range(len(menus)):
-                                    if in_advanced[i]:
-                                        choice(i)
+                                place(True)
                                 low_vram = gr.Dropdown(
                                     [("Auto (from the free GPU memory)", "auto"), ("On", "on"),
                                      ("Off", "off")],
                                     value="auto", label="Low-VRAM mode",
-                                    info="Slower, to fit a 24 GB GPU.")
+                                    info="Slower, to fit a 24 GB GPU.", visible=dev)
                                 extra = gr.Textbox(label="Extra Hydra overrides", value="",
                                                    visible=dev, placeholder="key=value …")
                     with gr.Column(scale=2, elem_classes=["view-column"]):
@@ -1781,7 +1766,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 back_btn = gr.Button("← Back to the scenes", scale=1)
                                 prep_btn = gr.Button("Add to scenes", variant="primary", scale=2,
                                                      interactive=False)   # until an upload is read
-                            add_note = gr.Markdown("", elem_classes=["add-note"])
+                            add_note = gr.Markdown("")
                             added = gr.State(False)
                         with gr.Column(scale=3, min_width=320, visible=False) as mask_view:
                             gr.HTML('<div class="field-title">SAM3\'s masks as you prompt: '
@@ -1964,8 +1949,8 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work-dir", default=str(method.ROOT / "results" / "demo_app"))
     parser.add_argument("--dev", action="store_true",
-                        help="also show the step table, the log and the extra-overrides box, "
-                             "and offer dynamic scenes (method.DEV_MODES)")
+                        help="also show the step table, the log, the Low-VRAM menu and the "
+                             "extra-overrides box, and offer the method's DEV_MODES")
     # Left to Gradio when not given: it reads GRADIO_SERVER_NAME / GRADIO_SERVER_PORT, else
     # 127.0.0.1:7860 — so a container sets its address (0.0.0.0) in its environment.
     parser.add_argument("--host", default=None)

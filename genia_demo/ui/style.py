@@ -269,7 +269,6 @@ CSS = """
 /* A section title as 3DView writes one: small, uppercase, in the secondary text colour. */
 .section-title { margin: 22px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: .7px;
   text-transform: uppercase; color: $SUBDUED; }
-.section-title span { font-weight: 400; letter-spacing: .2px; text-transform: none; }
 .section-title.first { margin-top: 0; }
 /* Its bare block keeps the panels' rounded, clipping box, whose corner cut the first letter. */
 .gradio-container .block:has(.section-title) { border-radius: 0 !important;

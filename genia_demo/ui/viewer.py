@@ -11,7 +11,8 @@ Five stages, all discovered from the run dir rather than announced by the pipeli
 
 * **preprocessing** — ``preprocessing/colmap/`` exists as soon as PREPROCESSING has
   run, long before the pipeline finishes: the input cameras + the depth-unprojected
-  point cloud. Written whenever ``output.save_colmap`` is set (default true) and
+  point cloud, and, when the host writes ``object_bounds.json`` there, a ``setView`` home
+  view framing the objects alone (:func:`_home_view`). Written whenever ``output.save_colmap`` is set (default true) and
   NOT suppressed by ``output.suppress_intermediate_renders``.
 * **voxel grid** — ``NN_{block}/voxel_grid/`` (see :func:`_voxel_grid_source`), the
   objects' occupied Stage-1 voxels as cubes, posed, written after each block that moves
@@ -526,7 +527,7 @@ _FRAME = ("border:1px solid var(--block-border-color);border-radius:12px;"
 VIEW_HEIGHT = "clamp(460px, calc(100vh - 150px), 760px)"
 
 
-def viewer_html(run_dir: Path | None, height: str = VIEW_HEIGHT, dev: bool = False) -> str:
+def viewer_html(run_dir: Path | None, dev: bool = False) -> str:
     """The ``<iframe>`` markup for a run's 3D scene; without a run, the empty view.
 
     The markup depends on nothing but the run dir, so it is emitted **once** per
@@ -537,7 +538,7 @@ def viewer_html(run_dir: Path | None, height: str = VIEW_HEIGHT, dev: bool = Fal
     withheld like every other: no disk path reaches the deployed UI.
     """
     def shell(body: str) -> str:
-        return (f'<div style="height:{height};{_FRAME};overflow:hidden;display:flex;'
+        return (f'<div style="height:{VIEW_HEIGHT};{_FRAME};overflow:hidden;display:flex;'
                 f'align-items:center;justify-content:center">{body}</div>')
 
     if not VIEWER_DIST.joinpath("webview.js").is_file():
@@ -555,7 +556,7 @@ def viewer_html(run_dir: Path | None, height: str = VIEW_HEIGHT, dev: bool = Fal
     src = f"{_url(VIEWER_PAGE)}?{query}"
     return (
         # `viewer3d` is what UI_TOGGLE_JS addresses the frame by.
-        f'<iframe class="viewer3d" src="{src}" style="width:100%;height:{height};'
+        f'<iframe class="viewer3d" src="{src}" style="width:100%;height:{VIEW_HEIGHT};'
         f'{_FRAME}" '
         f'allow="fullscreen"></iframe>'
     )
