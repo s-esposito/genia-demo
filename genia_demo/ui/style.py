@@ -74,9 +74,9 @@ PALETTES["extra_dark"] = {**PALETTES["dark"],
 
 def extra_dark_css() -> str:
     """The extra-dark overrides, wherever the dark ones are set (the root, for the page's own
-    ground; ``body`` and ``gradio-app``, where Gradio's dark tokens live, above its own
-    dark rule): the
-    palette's CSS variables and the Gradio tokens it feeds."""
+    ground; ``body`` and ``gradio-app``, where Gradio's dark tokens live; and ``.contain``,
+    where Gradio's scoped copy of the dark rule sets them again), each above the dark rule
+    it overrides: the palette's CSS variables and the Gradio tokens it feeds."""
     extra, dark = PALETTES["extra_dark"], PALETTES["dark"]
     changed = {role for role in extra if extra[role] != dark[role]}
     tokens = "".join(f"--{token.replace('_', '-')}: {extra[role]}; "
@@ -84,7 +84,8 @@ def extra_dark_css() -> str:
     variables = "".join(f"--demo-{role.replace('_', '-')}: {extra[role]}; "
                         for role in sorted(changed))
     return (f"\n:root:has(> body.extra-dark), body.dark.extra-dark, body.extra-dark gradio-app, "
-            f"body.extra-dark .gradio-container {{ {variables}{tokens}}}\n")
+            f"body.extra-dark .gradio-container, body.dark.extra-dark .gradio-container .contain "
+            f"{{ {variables}{tokens}}}\n")
 
 
 #: One text scale, after 3DView's compact one: 12 px labels and help text, 13 px body text,
