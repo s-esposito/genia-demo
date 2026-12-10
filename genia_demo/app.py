@@ -81,11 +81,11 @@ ROOMY_GPU_GIB = 40
 #: ``nvidia-smi`` cannot see there outside a run.
 ZEROGPU_GIB = 48
 
-_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 #: The only image formats Pillow reads in this process, Gradio's own decoding of an upload
 #: included: a visitor's file never reaches its other decoders (TIFF, PSD, PDF, EPS, ...),
 #: where most of Pillow's security fixes land.
-_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
+_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP", "AVIF")
 Image.init()   # every plugin registered first, so none is registered after the cut
 Image.ID[:] = [f for f in Image.ID if f in _IMAGE_FORMATS]
 #: A dynamic scene can be uploaded as one video, sampled to ``method.CLIP_FRAMES`` frames.
@@ -303,8 +303,20 @@ def load_view(path):
     try:   # decoding happens as it is converted: a damaged file fails there
         return _downscaled(ImageOps.exif_transpose(Image.open(path)))
     except (OSError, ValueError, Image.DecompressionBombError):   # OSError: unidentified too
-        raise gr.Error(f"{Path(path).name} could not be read as an image: upload JPEG, PNG "
-                       "or WebP.") from None
+        raise gr.Error(f"{Path(path).name} could not be read as an image: upload JPEG, PNG, "
+                       "WebP or AVIF.") from None
+
+
+def same_size(views):
+    """``views`` (RGB arrays) at one size: as they are when they already share one, else each
+    cropped at its centre to the views' median aspect ratio and resized to the smallest long
+    side among them (SAM3 and the reconstruction take one size for all views)."""
+    if len({v.shape for v in views}) <= 1:
+        return views
+    aspect = float(np.median([v.shape[1] / v.shape[0] for v in views]))
+    side = min(max(v.shape[:2]) for v in views)
+    size = (side, round(side / aspect)) if aspect >= 1 else (round(side * aspect), side)
+    return [np.array(ImageOps.fit(Image.fromarray(v), size, Image.LANCZOS)) for v in views]
 
 
 def load_clip(path, n: int):
@@ -465,7 +477,7 @@ def _upload_frames(uploads):
     paths = sorted(_upload_list(uploads), key=lambda p: _natural_key(Path(p).name))
     try:
         views = (load_clip(paths[0], method.CLIP_FRAMES) if paths and _is_video(paths[0])
-                 else [load_view(f) for f in paths])
+                 else same_size([load_view(f) for f in paths]))
     except gr.Error as exc:
         return [], exc.message
     return [np.asarray(_fit(Image.fromarray(v))) for v in views], ""
@@ -1148,11 +1160,9 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 raise gr.Error("Upload one video, or images only.")
             views = load_clip(videos[0], method.CLIP_FRAMES)
         else:
-            views = [load_view(f) for f in files]
+            views = same_size([load_view(f) for f in files])
         if mode != "image" and len(views) < 2:
             raise gr.Error(f"{modes[mode]} needs at least two {_view_noun(mode)}s.")
-        if len({v.shape for v in views}) > 1:
-            raise gr.Error("All views must have the same size.")
         names = _names(classes)
         if not names and not _clicked(entries):
             raise gr.Error("Name the objects (e.g. 'mug, plush toy'), or click them with Adds.")
@@ -1229,10 +1239,6 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             yield gr.skip(), gr.skip(), gr.skip(), "", [], {}
             return
         names = _names(classes)
-        if len({np.shape(f) for f in frames}) > 1:
-            yield (_pt_draw(frames[view], entries, view), frames, frames,
-                   f"Error: the {_view_noun(mode)}s differ in size: SAM3 needs them equal.", [], {})
-            return
         previewed[session, mode] = names   # what the preview now shows, masks or not
         if not names and not _clicked(entries):
             yield (_pt_draw(frames[view], entries, view), frames, frames,
