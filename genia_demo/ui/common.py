@@ -60,6 +60,31 @@ def header(title: str, brand: str = ""):
             yield
 
 
+#: The header's theme button (a host's ``THEME_BUTTON``): light -> dark -> extra dark (dark
+#: on black, ``style.extra_dark_css``) -> light, as the page's ``dark`` and ``extra-dark``
+#: classes, which the app's style and the 3D view both follow. Kept in the URL so a reload
+#: keeps it: ``?__theme=`` (Gradio reads it at load) and ``?extra_dark=1``
+#: (:data:`THEME_LOAD_JS`).
+THEME_TOGGLE_JS = """() => {
+  const body = document.body;
+  const mode = body.classList.contains("extra-dark") ? "extra"
+             : body.classList.contains("dark") ? "dark" : "light";
+  const next = { light: "dark", dark: "extra", extra: "light" }[mode];
+  body.classList.toggle("dark", next !== "light");
+  body.classList.toggle("extra-dark", next === "extra");
+  const url = new URL(location.href);
+  url.searchParams.set("__theme", next === "light" ? "light" : "dark");
+  if (next === "extra") url.searchParams.set("extra_dark", "1");
+  else url.searchParams.delete("extra_dark");
+  history.replaceState(null, "", url);
+}"""
+#: The extra-dark mode back on a reload (``?extra_dark=1``); Gradio restores the dark one.
+THEME_LOAD_JS = """() => {
+  if (new URL(location.href).searchParams.get("extra_dark") === "1")
+    document.body.classList.add("dark", "extra-dark");
+}"""
+
+
 #: Icons of the header's links, 16 px, in the text's colour: a globe (any page) and GitHub's
 #: mark (a link to github.com).
 _GLOBE = ('<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" '

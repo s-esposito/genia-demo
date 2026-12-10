@@ -28,6 +28,7 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: #222225;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
       html.light, html.light body { background: #fafafa; }
+      html.extra, html.extra body { background: #000000; }
       canvas { display: block; position: fixed; top: 0; left: 0; }
       /* Where the bundle writes loading progress and errors. */
       #status {
@@ -72,13 +73,20 @@
         const scheme = window.matchMedia("(prefers-color-scheme: dark)");
         const hostBody = () => { try { return window.parent !== window && parent.document.body; }
                                  catch (e) { return null; } };
+        // "extra": the app's extra-dark mode (dark on black, style.py's `extra_dark`).
         const hostTheme = () => {
           const body = hostBody();
+          if (body && body.classList.contains("extra-dark")) return "extra";
           return (body ? body.classList.contains("dark") : scheme.matches) ? "dark" : "light";
         };
         // The view's ground: the app's panels' colour (style.py's `view`).
-        const GROUND = { light: "#fafafa", dark: "#222225" };
-        const applyTheme = (theme) => document.documentElement.classList.toggle("light", theme === "light");
+        const GROUND = { light: "#fafafa", dark: "#222225", extra: "#000000" };
+        // 3DView's theme for each: it has no extra-dark one, its dark one on black.
+        const VIEWER_THEME = { light: "light", dark: "dark", extra: "dark" };
+        const applyTheme = (theme) => {
+          document.documentElement.classList.toggle("light", theme === "light");
+          document.documentElement.classList.toggle("extra", theme === "extra");
+        };
         applyTheme(hostTheme());
 
         // The bridge, read by the bundle at startup. Its configuration applies before the
@@ -87,14 +95,14 @@
         // no answer here; a capture downloads in the page by itself.
         window.__viewerHost = {
           config: {
-            theme: hostTheme(),
+            theme: VIEWER_THEME[hostTheme()],
             background: GROUND[hostTheme()],
             show: { grid: false, axes: false, box: false },
-            // `?ui=all` (the host's VIEWER_CONTROLS): 3DView's own full UI, every panel and
-            // control, from the start. Otherwise: before a run there is nothing to list (no
-            // panels, and the page's own hint), and no theme buttons (the view follows the
-            // app's mode).
-            ...(q.get("ui") === "all" ? {} : {
+            // No theme buttons either way: the view follows the app's mode. `?ui=all` (the
+            // host's VIEWER_CONTROLS): 3DView's own full UI otherwise, every panel and
+            // control, from the start. Else: before a run there is nothing to list (no
+            // panels, and the page's own hint).
+            ...(q.get("ui") === "all" ? { ui: { themeSwitcher: false } } : {
               ui: { panels: q.get("manifest") ? panels(false) : false,
                     themeSwitcher: false },
               interaction: { edit: false, physics: false },
@@ -111,7 +119,7 @@
         const followTheme = () => {
           const theme = hostTheme();
           applyTheme(theme);
-          send({ type: "configure", theme, background: GROUND[theme] });
+          send({ type: "configure", theme: VIEWER_THEME[theme], background: GROUND[theme] });
         };
         const body = hostBody();
         if (body) new MutationObserver(followTheme).observe(body, { attributeFilter: ["class"] });

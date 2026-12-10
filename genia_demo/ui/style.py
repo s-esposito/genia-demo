@@ -63,6 +63,30 @@ PALETTES = {
     ),
 }
 
+#: The "Extra dark" mode (a host's ``THEME_BUTTON``): dark, on black. Gradio knows two
+#: modes, so this one is a class on <body> (``extra-dark``) over the dark one.
+PALETTES["extra_dark"] = {**PALETTES["dark"],
+    "viewport": "#000000", "view": "#000000", "panel": "rgba(14, 14, 16, 0.85)",
+    "surface": "rgba(255, 255, 255, 0.04)", "menu": "#0e0e10",
+    "secondary": "rgba(40, 42, 46, 0.7)", "secondary_hover": "#33363b",
+    "input": "rgba(255, 255, 255, 0.10)"}
+
+
+def extra_dark_css() -> str:
+    """The extra-dark overrides, wherever the dark ones are set (the root, for the page's own
+    ground; ``body`` and ``gradio-app``, where Gradio's dark tokens live, above its own
+    dark rule): the
+    palette's CSS variables and the Gradio tokens it feeds."""
+    extra, dark = PALETTES["extra_dark"], PALETTES["dark"]
+    changed = {role for role in extra if extra[role] != dark[role]}
+    tokens = "".join(f"--{token.replace('_', '-')}: {extra[role]}; "
+                     for token, role in _PALETTE_TOKENS.items() if role in changed)
+    variables = "".join(f"--demo-{role.replace('_', '-')}: {extra[role]}; "
+                        for role in sorted(changed))
+    return (f"\n:root:has(> body.extra-dark), body.dark.extra-dark, body.extra-dark gradio-app, "
+            f"body.extra-dark .gradio-container {{ {variables}{tokens}}}\n")
+
+
 #: One text scale, after 3DView's compact one: 12 px labels and help text, 13 px body text,
 #: controls and buttons, 15 px titles. Every Gradio component sizes from these steps.
 TEXT_SIZE = dict(xxs="11px", xs="11px", sm="12px", md="13px", lg="13px", xl="15px", xxl="15px")
@@ -315,6 +339,22 @@ CSS = """
 .header-links a.header-link:hover { color: $ACCENT;
   background: color-mix(in srgb, $TEXT 10%, transparent); }
 .header-links a.header-link svg { flex: none; }
+/* The theme button (``THEME_BUTTON``), a pill like the links: it names the mode it
+   switches to (light -> dark -> extra dark), by the page's classes. */
+.gradio-container .app-header button.theme-toggle {   /* over Gradio's own button */
+  height: 32px; min-width: 0; padding: 0 14px; border-radius: 99px !important;   /* not em: font-size is 0 */
+  border: none !important; font-size: 0; color: $TEXT;
+  background: color-mix(in srgb, $INPUT 55%, transparent) !important;
+  box-shadow: var(--glass-shadow-sm) !important;
+}
+.gradio-container .app-header button.theme-toggle:hover { color: $ACCENT; }
+.gradio-container .app-header button.theme-toggle::after {
+  content: "☾  Dark"; font-size: 13px; font-weight: 600; }
+.dark .gradio-container .app-header button.theme-toggle::after,
+:root:has(> body.dark) .gradio-container .app-header button.theme-toggle::after {
+  content: "●  Extra dark"; }
+:root:has(> body.extra-dark) .gradio-container .app-header button.theme-toggle::after {
+  content: "☀  Light"; }
 
 /* On a phone the title wraps and the header scrolls away. (Inside @media, Gradio keeps only
    its own prefixed copy of a rule: a selector must not name .gradio-container.) */
@@ -362,3 +402,4 @@ for _mode in PALETTES:
         CSS = CSS.replace(f"${_mode.upper()}_{_knob.upper()}", PALETTES[_mode][_knob])
 for _role in sorted(PALETTES["dark"], key=len, reverse=True):   # MENU_BORDER before MENU
     CSS = CSS.replace(f"${_role.upper()}", f"var(--demo-{_role.replace('_', '-')})")
+CSS += extra_dark_css()

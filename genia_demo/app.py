@@ -1969,11 +1969,15 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     first_mode = next(iter(modes))
     with gr.Blocks(title=method.NAME, theme=gc.theme(),
                    css=_CSS + getattr(method, "BRAND_CSS", ""),
+                   js=gc.THEME_LOAD_JS if getattr(method, "THEME_BUTTON", False) else None,
                    delete_cache=(SWEEP_SECONDS, MAX_AGE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE, getattr(method, "BRAND", "")):
             if links := getattr(method, "LINKS", ()):   # a method without: none
                 gr.HTML(gc.header_links(links), padding=False)
+            if getattr(method, "THEME_BUTTON", False):   # its label is the CSS's (the next mode)
+                gr.Button("\u200b", size="sm", elem_classes=["theme-toggle"]).click(
+                    None, js=gc.THEME_TOGGLE_JS)
         if gpu := gpu_error():
             gr.Markdown(f"> ⚠️ **{gpu}**")
         with gr.Row(elem_classes=["gallery-tabs"]):   # the title, then the modes as its tabs
