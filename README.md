@@ -71,7 +71,7 @@ several methods share one Python environment. The warm worker is a child process
 
 | Name | What the app does with it |
 |------|---------------------------|
-| `ROOT` | The method's repository root. Example scenes are read from `ROOT/demo/data`, the 3D view's bundle from `ROOT/submodules/3DView/demo/dist` (or `DEMO_VIEWER_DIST`). The default work dir is `ROOT/results/demo_app`. Runs start in `ROOT` |
+| `ROOT` | The method's repository root. Example scenes are read from `ROOT/demo/data` (or `EXAMPLES`), the 3D view's bundle from `ROOT/submodules/3DView/demo/dist` (or `DEMO_VIEWER_DIST`). The default work dir is `ROOT/results/demo_app`. Runs start in `ROOT` |
 | `NAME`, `TITLE` | Page title and header |
 | `BRAND`, `BRAND_CSS` | Optional. `TITLE`'s leading word(s) the header styles as a logo (`span.title-brand`), and that style (which may also restyle the run button, `button.run-btn`) |
 | `VERSION` | Optional. Shown in the footer as `<NAME> demo <VERSION>`, to tell which version a host runs |
@@ -93,6 +93,9 @@ several methods share one Python environment. The warm worker is a child process
 | `long_run_tip(overrides)` or `LONG_RUN_TIP` | Optional. What would make a run the app expects to be long shorter, said in its note ("" for none) |
 | `LOCAL_DEMO_URL` | Optional. Where to run the demo on one's own GPU, offered in a long run's note |
 | `run_overrides(mode, data_root, scene, low_vram, args)` | `(overrides, stage)`: one run's overrides, and a command to run before it (or `None`) |
+| `EXAMPLES` | Optional. The example scenes' folder, in place of `ROOT/demo/data` |
+| `run_command(overrides)` | Optional. `(argv, env)` to run this run as a command of its own (a method in another environment), in its own process instead of the warm worker, which it stops first; `None` for the worker |
+| `worker_key(overrides)` | Optional. Which warm worker serves a run: a run with another key than the last stops the worker and starts a fresh one (one method per process) |
 | `worker_overrides(roomy)` | Overrides added to every run of the warm worker |
 | `warmup(overrides)` | Optional. Loads models in the worker before the first click |
 | `run_in_process(overrides, stop_file)` | One run in this process (ZeroGPU). Returns its exit status, `-SIGTERM` once `stop_file` appears |

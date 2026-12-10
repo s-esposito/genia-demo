@@ -67,13 +67,14 @@ from genia_demo.ui import replay as replay_mod
 from genia_demo.ui import report
 from genia_demo.ui import viewer as gv
 from genia_demo.ui.inprocess import InProcess, gpu
-from genia_demo.ui.worker import Worker
+from genia_demo.ui.worker import Command, Worker
 
 # Gradio's usage telemetry (on by default) is off: nothing about the app goes to Gradio's
 # servers. Read as the app's Blocks are made.
 os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
 
-DATA = method.ROOT / "demo" / "data"
+#: The example scenes: the host's ``EXAMPLES``, by default ``ROOT/demo/data``.
+DATA = Path(getattr(method, "EXAMPLES", method.ROOT / "demo" / "data"))
 #: From this much GPU memory, SAM3 and every model the method can keep stay loaded between
 #: runs; below it only what fits next to a run does (a 24 GB card).
 ROOMY_GPU_GIB = 40
@@ -1125,6 +1126,9 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     # (``seg_lock``), which share the one turn where the GPU has no room for both (below
     # ROOMY_GPU_GIB). Everything else (replays, picking a scene, clicks) never waits.
     run_slots = threading.BoundedSemaphore(runner.concurrency)
+    #: The host's ``worker_key`` of the runs the warm worker serves: a run of another key
+    #: gets a fresh worker (e.g. one method per process).
+    warm_key = [None]
     seg_lock = threading.Lock() if roomy else run_slots
     live_latest: dict = {}   # session -> its newest live preview request (``live_masks``)
     # (session, mode) -> the mode's names box text at its latest keystroke, and the names
@@ -1424,19 +1428,27 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                      *shlex.split(extra or "")])
             except ValueError as exc:
                 raise gr.Error(str(exc)) from exc
+            # A run the host runs as a command of its own (``run_command``: e.g. a method in
+            # another environment), in a process of its own instead of the warm worker.
+            command = getattr(method, "run_command", lambda _: None)(overrides)
+            key = getattr(method, "worker_key", lambda _: None)(overrides)
+            if command is None and key != warm_key[0]:
+                runner.stop()   # warm for other runs: this one starts a fresh worker
+                warm_key[0] = key
             # The staging command first (ActionMesh's fit of a dynamic scene), on its own: below
             # ROOMY_GPU_GIB it would not fit beside the warm worker, which the run starts again.
             stage = stage and runner.new_stage(stage)
-            job = runner.new_run()   # this run's own Stop and exit status
-            if stage and not roomy:
-                runner.stop()   # the warm worker, whose models the stage needs the room of
+            job = (Command(command[0], command[1], method.ROOT) if command
+                   else runner.new_run())   # this run's own Stop and exit status
+            if command or (stage and not roomy):
+                runner.stop()   # the warm worker, whose models the run needs the room of
 
             def source():
                 if stage:
                     yield from stage.run()
                     if stage.returncode:
                         return
-                yield from job.run(overrides)
+                yield from (job.run() if command else job.run(overrides))
 
             def stop():
                 if stage:
