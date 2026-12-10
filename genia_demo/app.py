@@ -902,6 +902,11 @@ def default_picks(mode: str) -> list[str]:
     return [next(iter(names)) for _, _, names in method.choices(mode)]
 
 
+#: The box showing the blocks' previews in the 3D view: a setting ``shown`` may list, as the
+#: options and menus (a host with ``shown`` lists it for the methods that write previews).
+INTERMEDIATE = "Show intermediate results"
+
+
 def shown_settings(mode: str, picked) -> set[str] | None:
     """The labels of the settings shown with the menus set to ``picked``: the host's
     ``shown(mode, menu args)``; None (all of them) for a host without one."""
@@ -1419,6 +1424,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             raise gr.Error("Select or add a scene first.")
         options = method.options(mode)
         ticked, picked = controls[:len(options)], controls[len(options):]
+        shown = shown_settings(mode, picked)
+        intermediate = intermediate and (shown is None or INTERMEDIATE in shown)
         if play and playable(mode, scene_dir, extra, ticked, picked):
             yield from replay(mode, scene_dir, session, intermediate)
             return
@@ -1723,8 +1730,9 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
                             place(False)
                             intermediate = gr.Checkbox(
-                                label="Show intermediate results", value=show_intermediate,
-                                info="Each step in the 3D view as it comes.")
+                                label=INTERMEDIATE, value=show_intermediate,
+                                info="Each step in the 3D view as it comes.",
+                                visible=shown is None or INTERMEDIATE in shown)
                             play_recorded = gr.Checkbox(
                                 label="Play recorded runs", value=first_recorded,
                                 interactive=first_recorded, visible=recordings,
@@ -1942,11 +1950,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         if hasattr(method, "shown"):   # the settings the picked menus show (the method's)
             def visibility(*picked, mode=mode):
                 shown = shown_settings(mode, picked)
-                return [gr.update(visible=label in shown)
-                        for label, *_ in (*method.options(mode), *method.choices(mode))]
+                return [gr.update(visible=label in shown) for label, *_ in
+                        (*method.options(mode), *method.choices(mode), (INTERMEDIATE,))]
 
-            gr.on([c.change for c in choices], visibility, inputs=choices, outputs=controls,
-                  queue=False)
+            gr.on([c.change for c in choices], visibility, inputs=choices,
+                  outputs=[*controls, intermediate], queue=False)
         gr.on([selected.change, play_recorded.change, *(c.change for c in controls)],
               functools.partial(long_run_note, mode),
               inputs=[selected, play_recorded, extra, *controls], outputs=long_note,
