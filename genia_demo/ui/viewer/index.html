@@ -62,8 +62,8 @@
 
         // The panels: the Scene list always (how a visitor sees WHAT is loaded and toggles
         // it) and Capture; the display controls (helpers, appearance) only when the host
-        // asks, since they duplicate decisions the pipeline already made. `?ui=0|1` is the
-        // host checkbox's state at load (gv.UI_DEFAULT), `hostUi` messages its changes.
+        // asks, since they duplicate decisions the pipeline already made: `hostUi` messages
+        // (the host's checkbox). `?ui=all` (gv.ui_default()) is 3DView's whole UI instead.
         const panels = (show) => (show ? ["scene", "display", "capture"] : ["scene", "capture"]);
 
         // The app's light/dark mode, which 3DView's theme follows: Gradio marks dark mode
@@ -90,11 +90,15 @@
             theme: hostTheme(),
             background: GROUND[hostTheme()],
             show: { grid: false, axes: false, box: false },
-            // Before a run there is nothing to list: no panels, and the page's own hint.
-            // No theme buttons: the view follows the app's mode.
-            ui: { panels: q.get("manifest") ? panels(q.get("ui") !== "0") : false,
-                  themeSwitcher: false },
-            interaction: { edit: false, physics: false },
+            // `?ui=all` (the host's VIEWER_CONTROLS): 3DView's own full UI, every panel and
+            // control, from the start. Otherwise: before a run there is nothing to list (no
+            // panels, and the page's own hint), and no theme buttons (the view follows the
+            // app's mode).
+            ...(q.get("ui") === "all" ? {} : {
+              ui: { panels: q.get("manifest") ? panels(false) : false,
+                    themeSwitcher: false },
+              interaction: { edit: false, physics: false },
+            }),
           },
           postMessage() {},
         };

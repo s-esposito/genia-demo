@@ -902,12 +902,28 @@ def default_picks(mode: str) -> list[str]:
     return [next(iter(names)) for _, _, names in method.choices(mode)]
 
 
+def shown_settings(mode: str, picked) -> set[str] | None:
+    """The labels of the settings shown with the menus set to ``picked``: the host's
+    ``shown(mode, menu args)``; None (all of them) for a host without one."""
+    if not hasattr(method, "shown"):
+        return None
+    return set(method.shown(mode, [arg for pick, (_, _, names) in
+                                   zip(picked, method.choices(mode), strict=True)
+                                   for arg in names[pick]]))
+
+
 def settings_args(mode: str, ticked, picked) -> list[str]:
-    """What the option boxes and choice menus, set so, add to a run's command line."""
-    return [*(arg for on, (_, _, yes, no) in zip(ticked, method.options(mode), strict=True)
-              for arg in (yes if on else no)),
-            *(arg for pick, (_, _, names) in zip(picked, method.choices(mode), strict=True)
-              for arg in names[pick])]
+    """What the option boxes and choice menus, set so, add to a run's command line: those
+    shown (``shown_settings``), a hidden one adding nothing."""
+    shown = shown_settings(mode, picked)
+
+    def on(label):
+        return shown is None or label in shown
+
+    return [*(arg for tick, (label, _, yes, no) in zip(ticked, method.options(mode), strict=True)
+              if on(label) for arg in (yes if tick else no)),
+            *(arg for pick, (label, _, names) in zip(picked, method.choices(mode), strict=True)
+              if on(label) for arg in names[pick])]
 
 
 def recording_key(mode: str, scene_dir) -> dict:
@@ -1680,18 +1696,30 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             specs, menus = method.options(mode), method.choices(mode)
                             options, choices = [None] * len(specs), [None] * len(menus)
                             advanced = set(getattr(method, "ADVANCED_OPTIONS", ()))
+                            shown = shown_settings(mode, default_picks(mode))
 
                             def place(under_advanced: bool):
-                                """The option boxes and choice menus in (or out of) Advanced."""
-                                for i, (label, info, *_) in enumerate(specs):
-                                    if (label in advanced) == under_advanced:
-                                        options[i] = gr.Checkbox(label=label, value=ticks[i],
-                                                                 info=info)
-                                for i, (label, info, names) in enumerate(menus):
-                                    if (label in advanced) == under_advanced:
-                                        choices[i] = gr.Dropdown(
-                                            list(names), value=next(iter(names)),
-                                            label=label, info=info)
+                                """The option boxes and choice menus in (or out of) Advanced:
+                                the boxes first, or the menus with ``MENUS_FIRST``."""
+                                def boxes():
+                                    for i, (label, info, *_) in enumerate(specs):
+                                        if (label in advanced) == under_advanced:
+                                            options[i] = gr.Checkbox(
+                                                label=label, value=ticks[i], info=info,
+                                                visible=shown is None or label in shown)
+
+                                def dropdowns():
+                                    for i, (label, info, names) in enumerate(menus):
+                                        if (label in advanced) == under_advanced:
+                                            choices[i] = gr.Dropdown(
+                                                list(names), value=next(iter(names)),
+                                                label=label, info=info,
+                                                visible=shown is None or label in shown)
+
+                                for make in ((dropdowns, boxes)
+                                             if getattr(method, "MENUS_FIRST", False)
+                                             else (boxes, dropdowns)):
+                                    make()
 
                             place(False)
                             intermediate = gr.Checkbox(
@@ -1722,7 +1750,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         with gr.Row(visible=dev):
                             toggle = gr.Checkbox(label="Show run details", value=dev,
                                                  container=False)
-                            viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.UI_DEFAULT,
+                            viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.ui_default(),
                                                     container=False)
                             viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
                         table = gr.Markdown(visible=dev)
@@ -1911,6 +1939,14 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         selected.change(functools.partial(scene_settings, mode), inputs=selected,
                         outputs=controls, queue=False).then(**box)
         gr.on([c.change for c in (*controls, extra)], **box)
+        if hasattr(method, "shown"):   # the settings the picked menus show (the method's)
+            def visibility(*picked, mode=mode):
+                shown = shown_settings(mode, picked)
+                return [gr.update(visible=label in shown)
+                        for label, *_ in (*method.options(mode), *method.choices(mode))]
+
+            gr.on([c.change for c in choices], visibility, inputs=choices, outputs=controls,
+                  queue=False)
         gr.on([selected.change, play_recorded.change, *(c.change for c in controls)],
               functools.partial(long_run_note, mode),
               inputs=[selected, play_recorded, extra, *controls], outputs=long_note,

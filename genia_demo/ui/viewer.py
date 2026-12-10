@@ -100,12 +100,15 @@ def post_js(payload: str) -> str:
 # never hidden: it is how a visitor sees what got loaded and toggles individual assets.
 UI_TOGGLE_JS = "(show) => { %s }" % post_js("{ type: 'hostUi', show }")
 
-# Is that panel shown before anyone touches the checkbox?  Off: the scene is what
-# a visitor came for, and the display controls mostly re-decide what the pipeline
-# already decided.  Read by BOTH the host checkbox's initial `value` and the
-# `?ui=` the page loads with, so the two cannot drift out of sync (see
-# viewer/index.html).
-UI_DEFAULT = False
+def ui_default() -> bool:
+    """Whether the 3D view starts with 3DView's whole UI, every panel and control (the
+    page's ``?ui=all``), rather than the reduced one: the host's ``VIEWER_CONTROLS``, off
+    by default (the scene is what a visitor came for, and the display controls mostly
+    re-decide what the pipeline already decided). Read by both the ``--dev`` checkbox's
+    initial value and the page's ``?ui=``, so the two agree."""
+    import method
+
+    return bool(getattr(method, "VIEWER_CONTROLS", False))
 
 # Gradio serves any file under `allowed_paths` at this route.
 _FILE_ROUTE = "/gradio_api/file="
@@ -113,7 +116,7 @@ _FILE_ROUTE = "/gradio_api/file="
 # The voxel-grid Scene-panel item's label. A module constant, not a literal
 # inline in _voxel_grid_source, because viewer/index.html has to match this
 # exact string too (see hideVoxelGrid in write_manifest) -- one name for both
-# sides of that split, the same role UI_TOGGLE_JS/UI_DEFAULT play above.
+# sides of that split, the same role UI_TOGGLE_JS/ui_default play above.
 VOXEL_GRID_LABEL = "voxel grid"
 #: The pose cubes' item, which the page moves by node like the voxel grid (index.html
 #: matches it the same way).
@@ -549,7 +552,7 @@ def viewer_html(run_dir: Path | None, dev: bool = False) -> str:
             '<div style="color:var(--demo-subdued);font-size:13px;padding:16px;text-align:center">'
             f'3D view unavailable.{where}</div>')
 
-    params = {"bundle": _bundle_url(), "ui": "1" if UI_DEFAULT else "0"}
+    params = {"bundle": _bundle_url(), "ui": "all" if ui_default() else "0"}
     if run_dir is not None:
         params["manifest"] = _url(_manifest_path(run_dir))
     query = urllib.parse.urlencode(params)

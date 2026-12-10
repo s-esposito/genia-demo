@@ -89,6 +89,9 @@ several methods share one Python environment. The warm worker is a child process
 | `SHOW_INTERMEDIATE` | Optional. `True`: "Show intermediate results" starts ticked (as `--intermediate` does for one launch) |
 | `RECORDED_OPTIONS` | Optional. Labels of the `options(mode)` the examples are recorded with ticked |
 | `DEFAULT_ON`, `ADVANCED_OPTIONS` | Optional. Labels of the `options(mode)` that start ticked, and of those (and of the `choices` menus) shown under "Advanced" |
+| `MENUS_FIRST` | Optional. `True`: the `choices` menus come before the `options` boxes in the settings |
+| `VIEWER_CONTROLS` | Optional. `True`: the 3D view shows 3DView's whole UI (every panel and control, as 3DView on its own) from the start, not the app's reduced one |
+| `shown(mode, args)` | Optional. The labels of the `options` and `choices` shown when the menus' picks add `args` (e.g. a method menu showing that method's settings); updated as a menu changes, and a hidden setting adds nothing to the run. Without it, all are shown |
 | `LOW_VRAM_BELOW_GIB` | Below this much free GPU memory, Auto low-VRAM is on (the Low-VRAM menu, which can override it, is shown only with `--dev`) |
 | `long_run_tip(overrides)` or `LONG_RUN_TIP` | Optional. What would make a run the app expects to be long shorter, said in its note ("" for none) |
 | `LOCAL_DEMO_URL` | Optional. Where to run the demo on one's own GPU, offered in a long run's note |
