@@ -247,8 +247,9 @@ _CSS = f"""
 /* A long run's note under Reconstruct. */
 .long-note, .long-note p, .upload-note, .upload-note p {{ font-size: 12px;
   color: var(--body-text-color-subdued); }}
-/* A failed run's report button, its note beside it. */
+/* A failed run's report button, its note beside it (hidden while its children are). */
 .gradio-container .report-row {{ align-items: center; gap: 10px; flex-wrap: wrap; }}
+.gradio-container .report-row:not(:has(> :not(.hidden))) {{ display: none; }}
 .gradio-container .report-row > * {{ flex: 0 1 auto !important; min-width: 0 !important; }}
 .report-note, .report-note p {{ color: var(--body-text-color-subdued); font-size: 12px; }}
 /* Nothing to say yet under the 3D view: no room taken. */
@@ -268,7 +269,7 @@ _CSS = f"""
    filled with it; the text boxes outlined like the buttons. */
 .gradio-container .seg-tools {{ flex-wrap: wrap; align-items: center; gap: 8px; }}
 .gradio-container .seg-tools > * {{ flex: 0 0 auto !important; min-width: 0 !important;
-  width: auto !important; }}
+  width: auto !important; max-width: 100%; }}
 .gradio-container .seg-tools > button.seg-go {{ margin-left: auto; }}
 /* The row over the image: what a click does, then Segment at its end. */
 .gradio-container .seg-run {{ flex-wrap: nowrap; }}
@@ -418,6 +419,13 @@ _CSS = f"""
 .gradio-container .advanced .block:not(.advanced) {{ padding-left: 0; padding-right: 0; }}
 {gc.CSS}
 """
+
+
+def _shown(on: bool):
+    """A component's ``visible`` that a handler may change later: ``"hidden"``, not False, when
+    off (Gradio 6 leaves a ``visible=False`` component unmounted, and replays earlier hide
+    updates on it when it is first shown)."""
+    return True if on else "hidden"
 
 
 def _count(n: int, noun: str) -> str:
@@ -1940,9 +1948,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 thumb = gr.Image(value=card["thumb"], height=_CARD_PX,
                                                  width=card["width"], interactive=False,
                                                  label=_title(card["name"]),
-                                                 show_download_button=False,
-                                                 show_share_button=False,
-                                                 show_fullscreen_button=False, sources=[],
+                                                 buttons=[], sources=[],
                                                  elem_classes=["scene-card", *picked])
                             thumb.select(functools.partial(select_scene, mode, card["dir"]),
                                          outputs=[selected, gallery, status]).then(
@@ -1957,10 +1963,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         gallery = gr.Gallery(
                             show_label=False, value=init_gallery,
                             columns=_GRID_COLS, object_fit="contain", allow_preview=True,
-                            show_share_button=False, elem_classes=["scene-tiles"])
+                            buttons=["download", "fullscreen"], elem_classes=["scene-tiles"])
                         status = gr.Markdown(init_status, elem_classes=["scene-summary"])
                         run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
-                        long_note = gr.Markdown(visible=False, elem_classes=["long-note"])
+                        # "hidden" (not False) on dynamically-toggled components: Gradio 6 leaves
+                        # visible=False unmounted and replays earlier hide updates when first shown.
+                        long_note = gr.Markdown(visible="hidden", elem_classes=["long-note"])
                         gr.HTML('<div class="section-title">Settings</div>', padding=False)
                         with gr.Column(elem_classes=["controls-tile"]):
                             first_recorded = bool(recorded(mode, first))
@@ -1978,7 +1986,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                         if (label in advanced) == under_advanced:
                                             options[i] = gr.Checkbox(
                                                 label=label, value=ticks[i], info=info,
-                                                visible=shown is None or label in shown)
+                                                visible=_shown(shown is None or label in shown))
 
                                 def dropdowns():
                                     for i, (label, info, names) in enumerate(menus):
@@ -1986,7 +1994,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                             choices[i] = gr.Dropdown(
                                                 list(names), value=next(iter(names)),
                                                 label=label, info=info,
-                                                visible=shown is None or label in shown)
+                                                visible=_shown(shown is None or label in shown))
 
                                 for make in ((dropdowns, boxes)
                                              if getattr(method, "MENUS_FIRST", False)
@@ -1997,7 +2005,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             intermediate = gr.Checkbox(
                                 label=INTERMEDIATE, value=show_intermediate,
                                 info="Each step in the 3D view as it comes.",
-                                visible=shown is None or INTERMEDIATE in shown)
+                                visible=_shown(shown is None or INTERMEDIATE in shown))
                             play_recorded = gr.Checkbox(
                                 label="Play recorded runs", value=first_recorded,
                                 interactive=first_recorded, visible=recordings,
@@ -2016,18 +2024,19 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     with gr.Column(scale=2, elem_classes=["view-column"]):
                         viewer = gr.HTML(gv.viewer_html(None, dev=dev), padding=False)
                         run_status = gr.Markdown("", elem_classes=["run-status"])
-                        with gr.Row(visible=False, elem_classes=["report-row"]) as report_row:
-                            report_btn = gr.Button(_REPORT, size="sm", scale=0)
-                            report_note = gr.Markdown(_REPORT_NOTE, elem_classes=["report-note"])
-                        tasks_view = gr.HTML("", visible=False, padding=False)
+                        with gr.Row(elem_classes=["report-row"]):
+                            report_btn = gr.Button(_REPORT, size="sm", scale=0, visible="hidden")
+                            report_note = gr.Markdown(_REPORT_NOTE, visible="hidden",
+                                                      elem_classes=["report-note"])
+                        tasks_view = gr.HTML("", visible="hidden", padding=False)
                         with gr.Row(visible=dev):
                             toggle = gr.Checkbox(label="Show run details", value=dev,
-                                                 container=False)
+                                                 container=False, elem_classes=["bare-toggle"])
                             viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.ui_default(),
-                                                    container=False)
+                                                    container=False, elem_classes=["bare-toggle"])
                             viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
                         table = gr.Markdown(visible=dev)
-                        files = gr.HTML(visible=False, padding=False)
+                        files = gr.HTML(visible="hidden", padding=False)
                         log = gr.Textbox(label="Log", lines=20, max_lines=20, autoscroll=True,
                                          visible=dev)
                         toggle.change(lambda show: (gr.update(visible=show),) * 2,
@@ -2092,7 +2101,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 obj_name = gr.Textbox(value="object", show_label=False,
                                                       placeholder="its name", container=False,
                                                       elem_classes=["seg-name"])
-                                remove_btn = gr.Button("✕ Remove", size="sm", visible=False,
+                                remove_btn = gr.Button("✕ Remove", size="sm", visible="hidden",
                                                        elem_classes=["seg-quiet"])
                             # Segment right over the image, for the names and the clicks alike:
                             # beside it, what a click does now.
@@ -2102,8 +2111,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                                         interactive=False,   # until a prompt
                                                         elem_classes=["seg-go"])
                             canvas = gr.Image(show_label=False, type="numpy", interactive=False,
-                                              height=_CANVAS_PX, show_download_button=False,
-                                              show_share_button=False,
+                                              height=_CANVAS_PX, buttons=["fullscreen"],
                                               elem_classes=["mask-canvas"])
                             if mode != "image":
                                 gr.HTML(f'<div class="field-title">All {_view_noun(mode)}s: click '
@@ -2111,7 +2119,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             strip = gr.Gallery(
                                 show_label=False, visible=mode != "image", columns=_GRID_COLS,
                                 height=150, object_fit="contain", allow_preview=False,
-                                show_share_button=False, elem_classes=["strip"])
+                                buttons=["download", "fullscreen"], elem_classes=["strip"])
                             # Under the image, not over it: the image never moves under a click.
                             seg_bar = gr.HTML("", padding=False)
                             live_note = gr.Markdown("", elem_classes=["live-note"])
@@ -2152,7 +2160,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                    show_progress="hidden")
         segment_btn.click(**ran).then(**live).then(**targets).then(**pending)
         classes.submit(**ran).then(**live).then(**targets).then(**pending)
-        classes.input(**pending)
+        # Gradio 6's Textbox.input fires on keypress only (misses Backspace and paste).
+        classes.change(**pending)
 
         def load_canvas(ups):
             frames, why = _upload_frames(ups)
@@ -2213,7 +2222,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                       **edit).then(**targets).then(**pending)
         target_pick.input(pick_target, inputs=[target_pick, pts_state, *state, obj_name],
                           **edit).then(**targets)
-        obj_name.input(**targets)
+        obj_name.change(**targets)
         strip.select(pick_view, inputs=[shown_state, pts_state, ids_state, target_state],
                      outputs=[view_state, canvas])
         remove_btn.click(lambda e, sh, v, ids, t: redraw(_pt_remove(e, t), sh, v, ids, None),
@@ -2231,15 +2240,15 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
             if not ok:
-                return (gr.skip(),) * 7
-            return *_adding(False), None, "", [], None
+                return (gr.skip(),) * 8
+            return *_adding(False), None, "", [], None, None
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
                        outputs=[selected, scene_list, gallery, status, added,
                                 add_note]).success(
             after_add, inputs=added, outputs=[add_open, add_box, scene_box, upload, classes,
-                                              pts_state, target_state])
+                                              pts_state, target_state, ran_state])
         # A newly selected scene sets its settings, and "Play recorded runs" follows both.
         controls = [*options, *choices]
         box = dict(fn=functools.partial(play_box, mode),
@@ -2263,11 +2272,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
               inputs=[selected, play_recorded, extra, *controls], outputs=long_note,
               queue=False)
         # A failed run offers its report (when the host can send one): the visitor's choice.
-        run_status.change(lambda text: (gr.update(visible=report.enabled() and
-                                                  text.startswith("Failed")),
-                                        gr.update(value=_REPORT, interactive=True),
-                                        _REPORT_NOTE),
-                          inputs=run_status, outputs=[report_row, report_btn, report_note],
+        def offer_report(text):
+            failed = report.enabled() and text.startswith("Failed")
+            return (gr.update(value=_REPORT, interactive=True, visible=failed),
+                    gr.update(value=_REPORT_NOTE, visible=failed))
+
+        run_status.change(offer_report, inputs=run_status, outputs=[report_btn, report_note],
                           queue=False)
         report_btn.click(_with_session(send_report, mode), inputs=run_status,
                          outputs=[report_btn, report_note])
@@ -2278,9 +2288,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                            outputs=run_outputs)
 
     first_mode = next(iter(modes))
-    with gr.Blocks(title=method.NAME, theme=gc.theme(),
-                   css=_CSS + getattr(method, "BRAND_CSS", ""),
-                   js=gc.THEME_LOAD_JS if getattr(method, "THEME_BUTTON", False) else None,
+    with gr.Blocks(title=method.NAME,
                    delete_cache=(SWEEP_SECONDS, MAX_AGE_SECONDS)) as demo:
         demo.unload(forget)
         with gc.header(method.TITLE, getattr(method, "BRAND", "")):
@@ -2339,6 +2347,8 @@ def main():
                or getattr(method, "SHOW_INTERMEDIATE", False)).queue(
         default_concurrency_limit=None).launch(
         server_name=args.host, server_port=args.port, share=args.share,
+        theme=gc.theme(), css=_CSS + getattr(method, "BRAND_CSS", ""),
+        js=gc.THEME_LOAD_JS if getattr(method, "THEME_BUTTON", False) else None,
         allowed_paths=[str(work_dir), str(gv.VIEWER_PAGE.parent), gv.bundle_root()])
 
 

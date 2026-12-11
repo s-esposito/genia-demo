@@ -79,10 +79,9 @@ THEME_TOGGLE_JS = """() => {
   history.replaceState(null, "", url);
 }"""
 #: The extra-dark mode back on a reload (``?extra_dark=1``); Gradio restores the dark one.
-THEME_LOAD_JS = """() => {
-  if (new URL(location.href).searchParams.get("extra_dark") === "1")
-    document.body.classList.add("dark", "extra-dark");
-}"""
+#: Executed directly as a ``<script>`` body by Gradio 6's ``launch(js=...)``.
+THEME_LOAD_JS = """if (new URL(location.href).searchParams.get("extra_dark") === "1")
+  document.body.classList.add("dark", "extra-dark");"""
 
 
 #: Icons of the header's links, 16 px, in the text's colour: a globe (any page) and GitHub's
@@ -131,7 +130,9 @@ def credits(version: str = "", reports: bool = False):
 def run_stop_buttons(label: str):
     """The Run button and the red Stop that takes its place while a run is in flight."""
     run = gr.Button(label, variant="primary", elem_classes=["run-btn"])
-    stop = gr.Button("⏹ Stop", variant="stop", visible=False, elem_classes=["stop-btn"])
+    # "hidden" keeps the button mounted (Gradio 6's visible=False defers mount and replays
+    # stale hide updates on first show).
+    stop = gr.Button("⏹ Stop", variant="stop", visible="hidden", elem_classes=["stop-btn"])
     return run, stop
 
 

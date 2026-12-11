@@ -232,7 +232,9 @@ CSS = """
 
 /* Panels: the outer blocks get 3DView's glass; a block nested in one is an inset
    surface on it, not a second rimmed panel. */
-.gradio-container .block:not(.block .block):not(.hide-container) { box-shadow: var(--glass-shadow); }
+.gradio-container .block:not(.block .block):not(.hide-container):not(.bare-toggle) {
+  box-shadow: var(--glass-shadow);
+}
 .gradio-container .block .block, .gradio-container .form .block,
 .gradio-container .controls-tile .block {
   border: none; box-shadow: none; background: transparent; border-radius: 8px;
@@ -242,6 +244,14 @@ CSS = """
   background: $SURFACE; border-radius: 8px;
 }
 .gradio-container .grid-wrap { background: transparent; }
+/* Gradio 6 pads .html-container even on gr.HTML(..., padding=False), and omits
+   .hide-container on gr.Checkbox(..., container=False). `border: 0 !important` (not `none`)
+   because Gradio's CSS re-serializer expands `border: none` to `border-width: medium`. */
+.gradio-container .html-container { padding: 0; }
+.gradio-container .block.bare-toggle {
+  border: 0 !important; box-shadow: none !important; background: transparent !important;
+  padding: 0 !important;
+}
 
 /* The run settings, one panel like the accordion beside them. */
 .gradio-container .controls-tile {
@@ -267,7 +277,9 @@ CSS = """
   content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px;
   border-radius: 50%; background: $TEXT; transition: translate .2s cubic-bezier(.5,0,0,1);
 }
-.gradio-container input[type=checkbox]:checked { background: $ACCENT; background-image: none !important; }
+.gradio-container input[type=checkbox]:checked {
+  background-color: $ACCENT; background-image: none !important;
+}
 .gradio-container input[type=checkbox]:checked::before { translate: 11px 0; background: #fff; }
 /* A grayed-out toggle ("Play recorded runs" with nothing recorded to play). */
 .gradio-container label:has(> input[type=checkbox]:disabled) { opacity: .45; cursor: not-allowed; }
@@ -382,9 +394,9 @@ html { scrollbar-width: thin;
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb { border: 2px solid transparent;
-  background: color-mix(in srgb, $TEXT 22%, transparent);
+  background-color: color-mix(in srgb, $TEXT 22%, transparent);
   background-clip: content-box; border-radius: 99em; }
-::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, $TEXT 38%, transparent);
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, $TEXT 38%, transparent);
   background-clip: content-box; }
 
 /* Gradio's footer: "Use via API" and its Settings are not for visitors (the mode follows the
