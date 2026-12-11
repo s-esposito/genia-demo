@@ -14,8 +14,9 @@
 This package names no method. The one it runs is the host's ``demo/method.py``, imported as
 ``method`` (the README lists what it reads there): its modes (``run_demo.py`` settings), run
 options and choices, and steps. Each mode starts from the bundled scenes in ``demo/data``;
-"Add your own" masks an upload with SAM3, by naming the objects or by clicking them on the
-first view (SAM3 carries the clicks to the other views), and adds it to the scenes.
+"Add your own" masks an upload with SAM3, by naming the objects or by clicking them on any
+view (SAM3 carries the clicks to the other views; further clicks on a found object refine
+it), when Segment is pressed, with a bar following SAM3's work; and adds it to the scenes.
 **Reconstruct** runs ``demo/run_demo.py``'s recipe on the selected scene, ``--low-vram``
 included, in a warm worker (``ui/worker.py``): one process that loads the method's models
 as the app starts and keeps them between runs, so a click starts reconstructing at once.
@@ -107,6 +108,12 @@ _CANVAS_PX = 440
 #: Click marker radius, as a fraction of the image's short side.
 _MARKER_FRAC = 0.012
 _POSITIVE_RGB, _NEGATIVE_RGB = (60, 220, 90), (240, 70, 70)
+#: How often (seconds) the segmentation's progress bar is redrawn while SAM3 works.
+_BAR_TICK = 0.25
+#: "Add your own"'s line under the image: before any segmentation, and after a change to the
+#: prompt the masks shown do not reflect yet.
+_FIRST_PROMPT = "Name the objects or click them, then press **Segment**."
+_PENDING = "Changed: press **Segment** to update the masks."
 
 #: About the width of the left column, in px (the selected scene's gallery fills it).
 _PANEL_PX = 370
@@ -233,6 +240,25 @@ _CSS = f"""
   height: 100%; }}
 .field-title {{ font-size: 12px; color: var(--body-text-color-subdued); margin: 2px 0; }}
 .pt-note, .pt-note p {{ color: var(--body-text-color-subdued); }}
+/* "Add your own"'s toolbar over the image: its controls at their own widths, in reading
+   order, on lines that wrap. */
+.gradio-container .seg-tools {{ flex-wrap: wrap; align-items: center; gap: 6px 8px; }}
+.gradio-container .seg-tools > * {{ flex: 0 0 auto !important; min-width: 0 !important;
+  width: auto !important; }}
+.gradio-container .seg-tools > .pt-note {{ flex: 0 1 auto !important; }}
+.gradio-container .seg-tools .pt-note p {{ margin: 0; }}
+/* SAM3's progress under the image while it segments: an accent fill (a sliding stripe while
+   it loads or waits), the stage on it. */
+.seg-bar {{ position: relative; height: 22px; border-radius: 99em; overflow: hidden;
+  background: var(--block-border-color); }}
+.seg-bar .seg-fill {{ position: absolute; inset: 0 auto 0 0; background: var(--color-accent);
+  opacity: .85; transition: width {_BAR_TICK}s linear; }}
+.seg-bar .seg-busy {{ width: 30%; animation: seg-slide 1.2s ease-in-out infinite; }}
+@keyframes seg-slide {{ from {{ left: -30%; }} to {{ left: 100%; }} }}
+.seg-bar span {{ position: relative; display: block; padding: 0 12px; line-height: 22px;
+  font-size: 12px; font-weight: 600; color: var(--body-text-color);
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }}
 /* The 3D view stays beside the settings as they scroll, filling the window's height. (Inside
    @media, a selector must not name .gradio-container: Gradio prefixes it.) */
 @media (min-width: 900px) {{
@@ -593,11 +619,11 @@ def _targets(ids, index, target, name, entries):
     picked = _object_at(ids, target)
     choices = [(_object_name(index, i), str(i)) for i in found]
     if picked:
-        note = (f"Clicks refine **{html.escape(_object_name(index, picked))}**: add (+) or "
-                "carve (−) parts of it, anywhere.")
+        note = (f"Clicks refine **{html.escape(_object_name(index, picked))}** (outlined): "
+                "Add (+) grows it, Carve (−) cuts it, on any view.")
     else:
-        note = ("Clicks make a **new object**" + (f", “{html.escape(name)}”" if name else "")
-                + (": or click a found object to refine it." if found else "."))
+        note = ("Clicks make a **new object**"
+                + (" (or click a found object to refine it)" if found else "") + ", named:")
     return (target, gr.update(choices=choices, value=str(picked) if picked else None,
                               visible=bool(found)), note,
             gr.update(visible=not picked), gr.update(visible=bool(picked)))
@@ -629,12 +655,34 @@ def _pt_draw(base, entries, view: int = 0, selected=None):
 
 # --- SAM3 ------------------------------------------------------------------------------
 
-def _sam3_masks(predictor, frames_dir, prompts, start):
+
+def _seg_bar(fraction, text: str) -> str:
+    """The segmentation's progress bar (HTML): filled to ``fraction`` (0-1; None: still
+    starting, a sliding stripe), with ``text`` on it."""
+    if fraction is None:
+        fill = '<i class="seg-fill seg-busy"></i>'
+    else:
+        fill = f'<i class="seg-fill" style="width:{100 * min(max(fraction, 0), 1):.1f}%"></i>'
+    return f'<div class="seg-bar" role="progressbar">{fill}<span>{html.escape(text)}</span></div>'
+
+
+def _segment_guess(prompts: int, n_frames: int) -> float:
+    """A segmentation's likely length (seconds) where SAM3 cannot report progress: about a
+    second per pass, and a fifth of one per further view."""
+    return max(1, prompts) * (1 + 0.2 * n_frames)
+
+def _propagated(n_frames: int, start: int) -> int:
+    """The views ``_sam3_masks`` propagates over from ``start``: forward to the last, and
+    backward to the first when ``start`` is not the first."""
+    return n_frames - start + (start + 1 if start else 0)
+
+
+def _sam3_masks(predictor, frames_dir, prompts, start, step=None):
     """``{frame: {obj_id: bool mask}}`` on every view, from SAM3 given ``prompts`` (add_prompt
     requests, without the session) and propagated from view ``start``: forward, and backward
     in a session of its own when ``start`` is not the first. (One session's second pass finds
     nothing new: SAM3's "both" left the views before ``start`` without masks, and a backward
-    pass first the views after it.)"""
+    pass first the views after it.) ``step()`` is called after each view propagated."""
     from sam3.visualization_utils import prepare_masks_for_visualization
     out = {}
     for direction in ("forward", "backward") if start else ("forward",):
@@ -648,12 +696,14 @@ def _sam3_masks(predictor, frames_dir, prompts, start):
                     type="propagate_in_video", session_id=sid, start_frame_index=start,
                     propagation_direction=direction)):
                 out.setdefault(r["frame_index"], r["outputs"])
+                if step:
+                    step()
         finally:
             predictor.handle_request(request=dict(type="close_session", session_id=sid))
     return prepare_masks_for_visualization(out)
 
 
-def _segment(predictor, frames_dir, n_frames, shape, names, entries):
+def _segment(predictor, frames_dir, n_frames, shape, names, entries, progress=None):
     """Instance-id masks (one per view) and the ``classes.json`` index.
 
     ``names``: open-vocabulary prompts on the first view, each finding every instance it
@@ -663,12 +713,31 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
     an adding click joins to the object (taking only background) and a carving one cuts out
     of it. (SAM3 would re-segment a found object from the clicks alone: one click shrank a
     statue to the part under it.) Then every object covering a removal click is dropped.
+
+    ``progress(done, total, what)``, if given, follows SAM3's work: views propagated so far,
+    over every pass planned (one per name, one for the new objects, one for the refinements),
+    and what the pass is for.
     """
     masks = [np.zeros(shape, np.uint8) for _ in range(n_frames)]
     classes = {}
+    clicked = [o for o in entries or [] if not o.get("remove") and o["points"]]
+    new = [o for o in clicked if o.get("target") is None and 1 in o["labels"]]
+    refining = [o for o in clicked if o.get("target")]
+    plan = ([(f"“{name}”", 0) for name in names or []]
+            + ([("the clicked objects", min(o["view"] for o in new))] if new else [])
+            + ([("the refinements", min(o["view"] for o in refining))] if refining else []))
+    total = sum(_propagated(n_frames, start) for _, start in plan)
+    done = 0
 
-    def session(prompts, start):
-        return _sam3_masks(predictor, frames_dir, prompts, start)
+    def session(prompts, start, what):
+        def step():
+            nonlocal done
+            done += 1
+            if progress:
+                progress(min(done, total), total, what)
+        if progress:
+            progress(min(done, total), total, what)   # each pass says so as it starts
+        return _sam3_masks(predictor, frames_dir, prompts, start, step)
 
     def parts(found, obj_id):
         return {f: objs[obj_id] for f, objs in found.items() if obj_id in objs}
@@ -684,17 +753,16 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
         return int(masks[view][min(int(point[1] * h), h - 1), min(int(point[0] * w), w - 1)])
 
     for name in names or []:
-        found = session([dict(frame_index=0, text=name)], 0)
+        found = session([dict(frame_index=0, text=name)], 0, f"“{name}”")
         for sam_id in sorted({i for objs in found.values() for i in objs}):
             new_id = add_class(name)
             for f, part in parts(found, sam_id).items():
                 masks[f][part] = new_id
-    clicked = [o for o in entries or [] if not o.get("remove") and o["points"]]
-    new = [o for o in clicked if o.get("target") is None and 1 in o["labels"]]
     if new:
         found = session([dict(frame_index=o["view"], points=o["points"], point_labels=o["labels"],
                               obj_id=j, rel_coordinates=True)
-                         for j, o in enumerate(new, start=1)], min(o["view"] for o in new))
+                         for j, o in enumerate(new, start=1)], min(o["view"] for o in new),
+                        "the clicked objects")
         for j, o in enumerate(new, start=1):
             new_id = add_class(o["name"])
             for f, part in parts(found, j).items():
@@ -707,7 +775,7 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries):
         found = session([dict(frame_index=view, points=[point], point_labels=[1], obj_id=k,
                               rel_coordinates=True)
                          for k, (view, point, _, _) in enumerate(edits, start=1)],
-                        min(view for view, *_ in edits))
+                        min(view for view, *_ in edits), "the refinements")
         for k, (_, _, label, target) in enumerate(edits, start=1):
             for f, part in parts(found, k).items():
                 if label:
@@ -736,7 +804,8 @@ def _sam3_worker(conn):
         while True:
             args = conn.recv()
             try:
-                conn.send(("ok", _segment(predictor, *args)))
+                conn.send(("ok", _segment(predictor, *args, progress=lambda *p: conn.send(
+                    ("progress", p)))))
             except Exception as exc:
                 conn.send(("error", f"{type(exc).__name__}: {exc}"))
 
@@ -751,7 +820,8 @@ class Segmenter:
     def __init__(self):
         self.proc = self.conn = None
 
-    def segment(self, frames_dir, n_frames, shape, names=None, entries=None):
+    def segment(self, frames_dir, n_frames, shape, names=None, entries=None, progress=None):
+        """``(masks, index)``; ``progress(done, total, what)`` as ``_segment`` calls it."""
         if self.proc is None:
             ctx = multiprocessing.get_context("spawn")
             self.conn, child = ctx.Pipe()
@@ -760,7 +830,10 @@ class Segmenter:
             child.close()   # else a dead worker's end stays open here and recv() never returns
         try:
             self.conn.send((frames_dir, n_frames, shape, names, entries))
-            status, out = self.conn.recv()
+            while (reply := self.conn.recv())[0] == "progress":
+                if progress:
+                    progress(*reply[1])
+            status, out = reply
         except (EOFError, OSError) as exc:   # the worker died, e.g. out of memory
             self.release()
             raise gr.Error("SAM3 stopped unexpectedly; see the server log.") from exc
@@ -828,7 +901,9 @@ class InProcessSegmenter:
                 if isinstance(table := getattr(module, name, None), torch.Tensor):
                     setattr(module, name, table.cuda())
 
-    def segment(self, frames_dir, n_frames, shape, names=None, entries=None):
+    def segment(self, frames_dir, n_frames, shape, names=None, entries=None, progress=None):
+        """``(masks, index)``. No ``progress``: the GPU call runs where it cannot be followed
+        (the page estimates it instead)."""
         global _segmented
         try:
             result = _segment_on_gpu(frames_dir, n_frames, shape, names, entries)
@@ -1029,9 +1104,6 @@ SWEEP_SECONDS = 300
 MAX_AGE_SECONDS = 3600 - SWEEP_SECONDS
 #: A session's folder is deleted again this long after it ended, after its run has stopped.
 FORGET_AGAIN_SECONDS = 30
-#: Typed names are segmented once the typing pauses this long (seconds), not at each
-#: keystroke: each would be a SAM3 call on a word not yet whole ("c", "ca", …).
-TYPING_PAUSE = 0.7
 #: On ZeroGPU, a live run expected to take longer than this (``method.run_estimate``) is
 #: announced as a long one under its Reconstruct button, before it is started.
 LONG_RUN_SECONDS = 300
@@ -1152,10 +1224,6 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     warm_key = [None]
     seg_lock = threading.Lock() if roomy else run_slots
     live_latest: dict = {}   # session -> its newest live preview request (``live_masks``)
-    # (session, mode) -> the mode's names box text at its latest keystroke, and the names
-    # its last live preview showed (each mode has its own box and images).
-    typed: dict = {}
-    previewed: dict = {}
 
     def wait_for_gpu(lock, session, waiting):
         """Take ``lock`` (the caller releases it), yielding ``waiting`` (the outputs that
@@ -1233,71 +1301,88 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         yield (scene_dir, [scene_dir, *scene_list], *describe(mode, scene_dir), True,   # first
                "")
 
-    def note_typed(mode):
-        """A handler recording each keystroke in ``mode``'s names box: its text, which
-        ``live_typed`` waits to settle."""
-        def note(text, request: gr.Request):
-            typed[request.session_hash, mode] = text
-        return note
-
-    def live_typed(mode, frames, session, view, classes, entries, target):
-        """``live_masks`` for the names box: once the typing pauses (``TYPING_PAUSE``), and
-        only when the names changed (typing "mug, " still names "mug"): a SAM3 call at each
-        keystroke would segment words not yet whole ("c", "ca", …)."""
-        time.sleep(TYPING_PAUSE)
-        key = session, mode
-        if typed.get(key, classes) != classes or _names(classes) == previewed.get(key):
-            yield (gr.skip(),) * 6   # typed on (its own request follows), or nothing new
-            return
-        yield from live_masks(mode, frames, session, view, classes, entries, target)
-
     def live_masks(mode, frames, session, view, classes, entries, target):
-        """``(prompt view, every view, overlays, status, id masks, index)``: SAM3's masks for
-        the prompt as it stands (names and clicks), on every view at preview size, as "Add to
-        scenes" will find them; the prompt view with its clicks; the overlays kept, so
-        switching views shows them without SAM3; and a line saying what was found (or why
-        nothing shows).
+        """``(prompt view, every view, overlays, status, id masks, index, bar)``: SAM3's masks
+        for the prompt as it stands (names and clicks), on every view at preview size, as "Add
+        to scenes" will find them; the prompt view with its clicks; the overlays kept, so
+        switching views shows them without SAM3; a line saying what was found (or why nothing
+        shows); and the progress bar while SAM3 works (``_seg_bar``; empty when done).
+        Run by Segment (or Enter in the names box), never by typing or clicking.
         Only a visitor's newest request runs: it waits for SAM3 as long as needed (saying so
         after a few seconds: a run holds the GPU), an older one drops out when a newer one
         comes. The prompt view outlines the object the clicks refine (``target``)."""
+        skip = (gr.skip(),) * 7
         if not frames:
-            yield gr.skip(), gr.skip(), gr.skip(), "", [], {}
+            yield gr.skip(), gr.skip(), gr.skip(), "", [], {}, ""
             return
         names = _names(classes)
-        previewed[session, mode] = names   # what the preview now shows, masks or not
         if not names and not _clicked(entries):
             yield (_pt_draw(frames[view], entries, view), frames, frames,
-                   "Name the objects, or click them, to see SAM3's masks here.", [], {})
+                   _FIRST_PROMPT, [], {}, "")
             return
         live_latest[session] = token = object()
         first = getattr(segmenter, "proc", True) is None   # SAM3 not started yet (worker app)
-        yield gr.skip(), gr.skip(), gr.skip(), ("Loading SAM3 (the first time, ~20 s)…"
-                                                if first else "Updating…"), gr.skip(), gr.skip()
+        yield (*skip[:6], _seg_bar(None, "Loading SAM3 (the first time, ~20 s)…" if first
+                                    else "Starting SAM3…"))
         waited = 0
         while not seg_lock.acquire(timeout=1):   # each second: a newer request, or a page gone
             if live_latest.get(session) is not token:
-                yield (gr.skip(),) * 6
+                yield skip
                 return
             waited += 1
             if waited == 10:
-                yield (gr.skip(), gr.skip(), gr.skip(),
-                       "Waiting for the GPU (another run is using it)…", gr.skip(), gr.skip())
+                yield (*skip[:6], _seg_bar(None, "Waiting for the GPU (another run is using "
+                                                 "it)…"))
         masks = index = error = None
+        worker = None
         try:
             if live_latest.get(session) is not token:   # a newer request follows
-                yield (gr.skip(),) * 6
+                yield skip
                 return
             live_dir = session_dir(session) / "sam3" / "live"
             shutil.rmtree(live_dir, ignore_errors=True)   # a previous upload's views
             live_dir.mkdir(parents=True)
             for i, frame in enumerate(frames):
                 Image.fromarray(np.asarray(frame)).save(live_dir / f"{i:05d}.png")
-            masks, index = segmenter.segment(str(live_dir), len(frames),
-                                             np.shape(frames[0])[:2], names, entries)
-        except gr.Error as exc:
-            error = exc.message
-            previewed.pop((session, mode), None)   # the same names, typed again, try again
+            # SAM3 in a thread: this generator follows its progress meanwhile.
+            follow = {"at": None}
+            result = {}
+
+            def work():
+                try:
+                    result["out"] = segmenter.segment(
+                        str(live_dir), len(frames), np.shape(frames[0])[:2], names, entries,
+                        progress=lambda done, total, what: follow.update(at=(done, total, what)))
+                except gr.Error as exc:
+                    result["error"] = exc.message
+                except Exception as exc:   # noqa: BLE001 - said on the page, not lost
+                    result["error"] = f"SAM3 failed: {type(exc).__name__}: {exc}"
+
+            # In this request's context: ZeroGPU reads the visitor from it.
+            worker = threading.Thread(target=contextvars.copy_context().run, args=(work,),
+                                      daemon=True)
+            worker.start()
+            began = time.monotonic()
+            guess = _segment_guess(len(names) + len(_clicked(entries)), len(frames))
+            while worker.is_alive():
+                worker.join(_BAR_TICK)
+                if follow["at"]:
+                    done, total, what = follow["at"]
+                    bar = _seg_bar(done / max(total, 1),
+                                   f"Segmenting {what} · {done}/{total} views")
+                elif first:   # the worker is loading SAM3: no word from it until it is up
+                    bar = _seg_bar(None, f"Loading SAM3 (the first time, ~20 s)… "
+                                         f"{time.monotonic() - began:.0f} s")
+                else:   # no word from SAM3 (an in-process GPU call): a guess
+                    elapsed = time.monotonic() - began
+                    bar = _seg_bar(0.95 * (1 - math.exp(-elapsed / guess)),
+                                   f"Segmenting with SAM3… {elapsed:.0f} s")
+                yield (*skip[:6], bar)
+            masks, index = result.get("out", (None, None))
+            error = result.get("error")
         finally:
+            if worker is not None:
+                worker.join()   # the lock is SAM3's until it is done, page gone or not
             seg_lock.release()
         found = bool(masks) and any(m.any() for m in masks)
         shown = ([_live_overlay(f, m) for f, m in zip(frames, masks, strict=True)] if found
@@ -1310,7 +1395,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         ids = [np.asarray(m, np.uint8) for m in masks] if found else []
         selected = (ids[view] == picked) if (picked := _object_at(ids, target)) else None
         yield (_pt_draw(shown[view], entries, view, selected), shown, shown, note, ids,
-               index if found else {})
+               index if found else {}, "")
 
     def recorded(mode, scene_dir):
         """Whether a bundled example scene has a recording of its inputs as they are: here,
@@ -1400,9 +1485,6 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return
         stop_session(session)
         live_latest.pop(session, None)
-        for per_mode in (typed, previewed):
-            for key in [k for k in list(per_mode) if k[0] == session]:   # a snapshot
-                per_mode.pop(key, None)
         folder = session_root / session
         shutil.rmtree(folder, ignore_errors=True)
         threading.Timer(FORGET_AGAIN_SECONDS, shutil.rmtree, (folder,),
@@ -1797,24 +1879,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             classes = gr.Textbox(
                                 label="What to reconstruct (comma-separated)", value="",
                                 placeholder="e.g. mug, plush toy",
-                                info="Name the objects, or click them on the image.")
-                            with gr.Column(visible=False) as click_tools:
-                                target_pick = gr.Radio(
-                                    [], value=None, label="Clicks edit", visible=False,
-                                    info="Or click an object on the image.")
-                                pt_note = gr.Markdown("", elem_classes=["pt-note"])
-                                with gr.Row():
-                                    point_kind = gr.Radio(
-                                        [("Add (+)", "add"), ("Carve (−)", "carve")],
-                                        value="add", label="A click", scale=2)
-                                    obj_name = gr.Textbox(label="New object's name",
-                                                          value="object", scale=1)
-                                with gr.Row():
-                                    new_btn = gr.Button("+ New object", size="sm")
-                                    remove_btn = gr.Button("Remove object", size="sm",
-                                                           visible=False)
-                                    undo_btn = gr.Button("Undo", size="sm")
-                                    clear_btn = gr.Button("Clear clicks", size="sm")
+                                info="Name the objects, or click them on the image; then "
+                                     "Segment (or Enter here).")
                             with gr.Row():
                                 # Back: the panel closes, keeping what is in it for next time.
                                 back_btn = gr.Button("← Back to the scenes", scale=1)
@@ -1823,12 +1889,35 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             add_note = gr.Markdown("")
                             added = gr.State(False)
                         with gr.Column(scale=3, min_width=320, visible=False) as mask_view:
-                            gr.HTML('<div class="field-title">SAM3\'s masks as you prompt: '
-                                    'click to edit</div>', padding=False)
+                            # The toolbar: SAM3 runs only on Segment; a click only marks the
+                            # image, for the object the line under it names.
+                            with gr.Row(elem_classes=["seg-tools"]):
+                                segment_btn = gr.Button("Segment", variant="primary", size="sm",
+                                                        scale=0, min_width=110)
+                                point_kind = gr.Radio(
+                                    [("Add (+)", "add"), ("Carve (−)", "carve")], value="add",
+                                    show_label=False, container=False, scale=0, min_width=190)
+                                undo_btn = gr.Button("Undo", size="sm", scale=0, min_width=70)
+                                clear_btn = gr.Button("Clear clicks", size="sm", scale=0,
+                                                      min_width=100)
+                            with gr.Row(elem_classes=["seg-tools"]):
+                                pt_note = gr.Markdown("", elem_classes=["pt-note"])
+                                obj_name = gr.Textbox(value="object", show_label=False,
+                                                      placeholder="new object's name",
+                                                      container=False, scale=0, min_width=130)
+                                new_btn = gr.Button("+ New object", size="sm", scale=0,
+                                                    min_width=110)
+                                remove_btn = gr.Button("Remove object", size="sm", scale=0,
+                                                       min_width=120, visible=False)
+                            target_pick = gr.Radio(
+                                [], value=None, label="Found objects: pick one to refine it",
+                                visible=False, elem_classes=["seg-objects"])
                             canvas = gr.Image(show_label=False, type="numpy", interactive=False,
                                               height=_CANVAS_PX, show_download_button=False,
                                               show_share_button=False,
                                               elem_classes=["mask-canvas"])
+                            # Under the image, not over it: the image never moves under a click.
+                            seg_bar = gr.HTML("", padding=False)
                             live_note = gr.Markdown("", elem_classes=["live-note"])
                             if mode != "image":
                                 gr.HTML(f'<div class="field-title">All {_view_noun(mode)}s: click '
@@ -1845,30 +1934,33 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 index_state = gr.State({})      # their names
                 target_state = gr.State(None)   # [view, x, y] in the object clicks refine
 
+        # SAM3 runs on Segment (or Enter in the names box) only; its bar says how far it is.
         live = dict(fn=_with_session(live_masks, mode),
                     inputs=[frames_state, view_state, classes, pts_state, target_state],
-                    outputs=[canvas, strip, shown_state, live_note, ids_state, index_state])
+                    outputs=[canvas, strip, shown_state, live_note, ids_state, index_state,
+                             seg_bar], show_progress="hidden")
         targets = dict(fn=_targets,
                        inputs=[ids_state, index_state, target_state, obj_name, pts_state],
                        outputs=[target_state, target_pick, pt_note, obj_name, remove_btn])
-        classes.input(note_typed(mode), inputs=classes, queue=False, trigger_mode="multiple",
-                      show_progress="hidden")
-        classes.input(**{**live, "fn": _with_session(live_typed, mode)},
-                      trigger_mode="always_last").then(**targets)
+        # A change to the prompt (names, clicks) only says the masks are now behind it.
+        pending = dict(fn=lambda: _PENDING, outputs=live_note, queue=False,
+                       show_progress="hidden")
+        segment_btn.click(**live).then(**targets)
+        classes.submit(**live).then(**targets)
+        classes.input(**pending)
 
         def load_canvas(ups):
             frames, why = _upload_frames(ups)
             if why:
                 gr.Warning(why)
-            shown = gr.update(visible=bool(frames))   # the click tools, once there is a view
             return (frames[0] if frames else None, frames, frames, frames, 0, [], [], {}, None,
-                    gr.update(interactive=bool(frames)), shown, shown,
-                    f"Error: {why}" if why else "")
+                    gr.update(interactive=bool(frames)), gr.update(visible=bool(frames)),
+                    f"Error: {why}" if why else "", _FIRST_PROMPT if frames else "", "")
 
         upload.change(load_canvas, inputs=upload,
                       outputs=[canvas, strip, frames_state, shown_state, view_state, pts_state,
-                               ids_state, index_state, target_state, prep_btn, click_tools,
-                               mask_view, add_note]).then(**live).then(**targets)
+                               ids_state, index_state, target_state, prep_btn, mask_view,
+                               add_note, live_note, seg_bar]).then(**targets)
 
         def redraw(entries, shown, view, ids, target):
             """The clicks at once, on the last masks (the new ones follow)."""
@@ -1905,7 +1997,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return evt.index, redraw(entries, shown, evt.index, ids, target)[0]
 
         canvas.select(click, inputs=[pts_state, *state, target_state, point_kind, obj_name],
-                      **edit).then(**targets).then(**live).then(**targets)
+                      **edit).then(**targets).then(**pending)
         target_pick.input(pick_target, inputs=[target_pick, pts_state, *state],
                           **edit).then(**targets)
         new_btn.click(lambda e, sh, v, ids, n: redraw(_pt_new_object(e, n, v), sh, v, ids, None),
@@ -1915,12 +2007,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                      outputs=[view_state, canvas])
         remove_btn.click(lambda e, sh, v, ids, t: redraw(_pt_remove(e, t), sh, v, ids, None),
                          inputs=[pts_state, *state, target_state], **edit).then(
-            **targets).then(**live).then(**targets)
+            **targets).then(**pending)
         undo_btn.click(lambda e, sh, v, ids, t: redraw(_pt_undo(e), sh, v, ids, t),
-                       inputs=[pts_state, *state, target_state], **edit).then(**live).then(
-            **targets)
+                       inputs=[pts_state, *state, target_state], **edit).then(
+            **targets).then(**pending)
         clear_btn.click(lambda sh, v, ids: redraw([], sh, v, ids, None), inputs=state,
-                        **edit).then(**live).then(**targets)
+                        **edit).then(**targets).then(**pending)
 
         back_btn.click(lambda: _adding(False), outputs=[add_open, add_box, scene_box])
 
