@@ -839,16 +839,51 @@ def _sam3_masks(predictor, frames_dir, prompts, start, step=None):
     return prepare_masks_for_visualization(out)
 
 
+#: Refining a found object, SAM3 gets up to this many positive points spread over its mask (the
+#: deepest first), none closer to a Carve click than ``_ANCHOR_CARVE_GAP`` (relative to the
+#: image's short side), so they hold the object without overruling the carving.
+_ANCHORS = 6
+_ANCHOR_CARVE_GAP = 0.08
+
+
+def _anchors(mask: np.ndarray, carves) -> list:
+    """``[[x, y], ...]`` (relative): up to ``_ANCHORS`` points well inside ``mask``, the deepest
+    first, then each the farthest from those taken, none near a point of ``carves``."""
+    from scipy.ndimage import distance_transform_edt
+    if not mask.any():
+        return []
+    h, w = mask.shape
+    depth = distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+    ys, xs = np.nonzero(depth >= max(1.0, 0.25 * depth.max()))   # inside, off the edges
+    cand = np.stack([(xs + 0.5) / w, (ys + 0.5) / h], axis=1)
+    deep = depth[ys, xs]
+    scale = np.array([w, h]) / min(h, w)   # relative -> fractions of the short side
+    if carves:
+        near = np.linalg.norm((cand[:, None] - np.asarray(carves)[None]) * scale, axis=2)
+        far = near.min(axis=1) > _ANCHOR_CARVE_GAP
+        cand, deep = cand[far], deep[far]
+    if not len(cand):
+        return []
+    keep = [int(np.argmax(deep))]
+    dist = np.linalg.norm((cand - cand[keep[0]]) * scale, axis=1)
+    while len(keep) < _ANCHORS and dist.max() > 0:
+        keep.append(int(np.argmax(dist)))
+        dist = np.minimum(dist, np.linalg.norm((cand - cand[keep[-1]]) * scale, axis=1))
+    return [[float(x), float(y)] for x, y in cand[keep]]
+
+
 def _segment(predictor, frames_dir, n_frames, shape, names, entries, progress=None):
     """Instance-id masks (one per view) and the ``classes.json`` index.
 
     ``names``: open-vocabulary prompts on the first view, each finding every instance it
     matches. ``entries``: the clicks (see "prompts by clicks"). A new clicked object with an
-    adding click is one more, from all its clicks. The clicks refining a found object (named,
-    or clicked) edit it one by one: SAM3 finds the part under each click on every view, which
-    an adding click joins to the object (taking only background) and a carving one cuts out
-    of it. (SAM3 would re-segment a found object from the clicks alone: one click shrank a
-    statue to the part under it.) Then every object covering a removal click is dropped.
+    adding click is one more, from all its clicks. A found object (named, or clicked) the
+    clicks refine is segmented again as one, from all its clicks together, Adds positive and
+    Carves negative, beside anchors spread over its mask as found (``_anchors``: from the
+    clicks alone SAM3 shrank a statue to the part under one), and takes only free pixels or
+    its own. (Each click alone, joined or cut, grew an object over the whole table, and a
+    Carve inside the object lost every pixel to the object's own click: SAM3 lets no two of
+    a pass's objects share one.) Then every object covering a removal click is dropped.
 
     ``progress(done, total, what)``, if given, follows SAM3's work: views propagated so far,
     over every pass planned (one per name, one for the new objects, one for the refinements),
@@ -903,21 +938,30 @@ def _segment(predictor, frames_dir, n_frames, shape, names, entries, progress=No
             new_id = add_class(o["name"])
             for f, part in parts(found, j).items():
                 masks[f][part] = new_id
-    edits = [(o["view"], point, label, target)   # each click of a found object it refines
-             for o in clicked if o.get("target") and (target := at(o["target"][0],
-                                                                    o["target"][1:]))
-             for point, label in zip(o["points"], o["labels"], strict=True)]
-    if edits:   # the part under each click: its own object, from that one click
-        found = session([dict(frame_index=view, points=[point], point_labels=[1], obj_id=k,
-                              rel_coordinates=True)
-                         for k, (view, point, _, _) in enumerate(edits, start=1)],
-                        min(view for view, *_ in edits), "the refinements")
-        for k, (_, _, label, target) in enumerate(edits, start=1):
-            for f, part in parts(found, k).items():
-                if label:
-                    masks[f][part & ((masks[f] == 0) | (masks[f] == target))] = target
-                else:
-                    masks[f][part & (masks[f] == target)] = 0
+    # The refined objects (see above), each with its clicks per view (SAM3 takes no box with
+    # points: the anchors hold the object instead).
+    edits: dict = {}   # object id -> {view: ([points], [labels])}
+    for o in clicked:
+        if o.get("target") and (target := at(o["target"][0], o["target"][1:])):
+            pts, labels = edits.setdefault(target, {}).setdefault(o["view"], ([], []))
+            pts += o["points"]
+            labels += o["labels"]
+    if edits:
+        prompts = []
+        for k, (target, views) in enumerate(edits.items(), start=1):
+            for view, (pts, labels) in views.items():
+                carves = [p for p, label in zip(pts, labels, strict=True) if not label]
+                anchors = _anchors(masks[view] == target, carves)
+                prompts.append(dict(frame_index=view, points=anchors + pts,
+                                    point_labels=[1] * len(anchors) + labels, obj_id=k,
+                                    rel_coordinates=True))
+        found = session(prompts, min(p["frame_index"] for p in prompts), "the refinements")
+        for k, target in enumerate(edits, start=1):
+            refined = parts(found, k)
+            for f, m in enumerate(masks):
+                m[m == target] = 0
+                if f in refined:
+                    m[refined[f] & (m == 0)] = target
     for view, *point in _removed(entries):
         if gone := at(view, point):
             for m in masks:
