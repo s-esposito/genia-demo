@@ -140,15 +140,18 @@ def wire_run(run, stop, handler, inputs, outputs, halt, lock=()):
     """Swap Run for Stop, stream ``handler`` into ``outputs``, swap back (also on failure).
 
     The swaps and ``halt`` are ``queue=False``: they answer at once, never queued behind
-    other requests. ``halt`` reports into the status line, ``outputs[1]``. ``lock`` goes
-    non-interactive for the run's duration.
+    other requests. ``halt`` reports into the status line, ``outputs[1]``, which the first
+    swap also sets to "Starting…": Stop appears with it, not seconds before the run's own
+    first line (the run itself is queued). ``lock`` goes non-interactive for the run's
+    duration.
     """
     def swap(running: bool):
         return (gr.update(visible=not running), gr.update(visible=running),
                 *(gr.update(interactive=not running) for _ in lock))
 
     swapped = [run, stop, *lock]
-    ev = run.click(lambda: swap(True), outputs=swapped, queue=False)
+    ev = run.click(lambda: (*swap(True), "Starting…"), outputs=[*swapped, outputs[1]],
+                   queue=False)
     ev = ev.then(handler, inputs=inputs, outputs=outputs)
     ev.then(lambda: swap(False), outputs=swapped, queue=False)
     stop.click(halt, outputs=outputs[1], queue=False)
