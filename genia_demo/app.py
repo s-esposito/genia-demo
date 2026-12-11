@@ -112,8 +112,14 @@ _POSITIVE_RGB, _NEGATIVE_RGB = (60, 220, 90), (240, 70, 70)
 _BAR_TICK = 0.25
 #: "Add your own"'s line under the image: before any segmentation, and after a change to the
 #: prompt the masks shown do not reflect yet.
-_FIRST_PROMPT = "Name the objects or click them, then press **Segment**."
+_FIRST_PROMPT = "Type names above or click objects on the image, then press **Segment**."
 _PENDING = "Changed: press **Segment** to update the masks."
+#: "Add your own"'s explanation of the two ways to mark objects, once, beside the upload.
+_HOW_IT_WORKS = """**A name** finds every match: “mug” finds both mugs.
+
+**A click** makes one object, or refines the one you pick: Add grows, Carve cuts.
+
+Mix both freely: nothing runs until **Segment**."""
 
 #: About the width of the left column, in px (the selected scene's gallery fills it).
 _PANEL_PX = 370
@@ -122,7 +128,24 @@ _SELECTED_MAX_PX = 340
 #: Mask outlines are drawn for an image shown at least this big: thinner ones would vanish in
 #: the enlarged view, thicker ones cover a small tile.
 _OUTLINE_MIN_SHOWN_PX = 256
-_GALLERY_PX = 170
+def palette():
+    """The DAVIS palette: instance id -> colour, as the bundled masks use."""
+    pal = []
+    for i in range(256):
+        c, cid = [0, 0, 0], i
+        for j in range(8):
+            for k in range(3):
+                c[k] |= ((cid >> k) & 1) << (7 - j)
+            cid >>= 3
+        pal += c
+    return pal
+
+
+#: CSS giving the k-th object chip ("Add your own") the palette colour of object id k, as its
+#: mask has on the image (ids run 1..N in chip order).
+_CHIP_COLOURS = "\n".join(
+    f".gradio-container .seg-chips label:nth-child({k})::before {{ background: "
+    f"rgb({', '.join(map(str, palette()[3 * k:3 * k + 3]))}); }}" for k in range(1, 25))
 _CSS = f"""
 /* The selected scene: every view whole, in as many columns as their number asks (_columns),
    each numbered. A click enlarges one. */
@@ -239,14 +262,119 @@ _CSS = f"""
 .gradio-container .strip .thumbnail-item img {{ object-fit: contain !important; width: 100%;
   height: 100%; }}
 .field-title {{ font-size: 12px; color: var(--body-text-color-subdued); margin: 2px 0; }}
-.pt-note, .pt-note p {{ color: var(--body-text-color-subdued); }}
-/* "Add your own"'s toolbar over the image: its controls at their own widths, in reading
-   order, on lines that wrap. */
-.gradio-container .seg-tools {{ flex-wrap: wrap; align-items: center; gap: 6px 8px; }}
+/* "Add your own"'s controls, one system: every control 34 px high and a pill; secondary
+   buttons, chips and the Add / Carve switch outlined on the panel's colour; the selected chip
+   and switch side tinted with the accent; the primary actions (Segment, Add to scenes)
+   filled with it; the text boxes outlined like the buttons. */
+.gradio-container .seg-tools {{ flex-wrap: wrap; align-items: center; gap: 8px; }}
 .gradio-container .seg-tools > * {{ flex: 0 0 auto !important; min-width: 0 !important;
   width: auto !important; }}
-.gradio-container .seg-tools > .pt-note {{ flex: 0 1 auto !important; }}
-.gradio-container .seg-tools .pt-note p {{ margin: 0; }}
+.gradio-container .seg-tools > button.seg-go {{ margin-left: auto; }}
+/* The row over the image: what a click does, then Segment at its end. */
+.gradio-container .seg-run {{ flex-wrap: nowrap; }}
+.gradio-container .seg-run > .pt-note {{ flex: 1 1 auto !important; }}
+.gradio-container button.seg-go, .gradio-container button.seg-quiet {{ height: 34px;
+  min-height: 0; padding: 0 16px; border-radius: 99em; font-size: 13px; line-height: 1;
+  box-shadow: none !important; transform: none !important; }}
+.gradio-container button.seg-go {{ min-width: 120px; font-weight: 600; }}
+.gradio-container button.seg-quiet {{ background: var(--block-background-fill) !important;
+  border: 1px solid var(--block-border-color) !important; color: var(--body-text-color);
+  font-weight: 500; }}
+.gradio-container button.seg-quiet:hover {{
+  background: var(--background-fill-secondary) !important; }}
+.gradio-container .seg-mode .wrap, .gradio-container .seg-chips .wrap {{ display: flex;
+  flex-wrap: wrap; align-items: center; }}
+.gradio-container .seg-mode .wrap {{ gap: 2px; padding: 2px; height: 34px;
+  box-sizing: border-box; border-radius: 99em; background: var(--block-background-fill);
+  border: 1px solid var(--block-border-color); }}
+.gradio-container .seg-chips .wrap {{ gap: 6px; padding: 2px; }}   /* a selected chip's ring */
+.gradio-container .seg-mode label, .gradio-container .seg-chips label {{ display: inline-flex;
+  align-items: center; gap: 7px; margin: 0; padding: 0 14px; border-radius: 99em;
+  cursor: pointer; font-size: 13px; font-weight: 500; box-shadow: none !important;
+  color: var(--body-text-color); flex: 0 0 auto !important; width: auto !important;
+  min-width: 0 !important; justify-content: flex-start !important; }}
+.gradio-container .seg-mode label span, .gradio-container .seg-chips label span {{
+  margin: 0 !important; }}
+.gradio-container .seg-mode label {{ height: 28px; border: 0 !important;
+  background: transparent !important; }}
+.gradio-container .seg-chips label {{ height: 34px; box-sizing: border-box;
+  border: 1px solid var(--block-border-color) !important;
+  background: var(--block-background-fill) !important; }}
+.gradio-container .seg-mode label.selected, .gradio-container .seg-chips label.selected {{
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--block-background-fill))
+    !important; color: var(--body-text-color); font-weight: 600; }}
+.gradio-container .seg-chips label.selected {{ border-color: var(--color-accent) !important; }}
+/* The radio itself takes no room (the label stays its click target): Gradio's own rule would
+   keep it in the flow, a gap before each label's text. */
+.gradio-container .seg-mode label input, .gradio-container .seg-chips label input {{
+  position: absolute !important; opacity: 0; width: 0 !important; height: 0 !important;
+  margin: 0 !important; pointer-events: none; }}
+/* Each mark as the image draws it: Add a filled green dot, Carve a red ring; each object chip
+   its mask's colour (ringed, or a dark one would vanish on a dark chip); "+ New object"
+   dashed, with no dot. */
+.gradio-container .seg-mode label::before, .gradio-container .seg-chips label::before {{
+  content: ""; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box; }}
+.gradio-container .seg-mode label:nth-child(1)::before {{ background: rgb{_POSITIVE_RGB}; }}
+.gradio-container .seg-mode label:nth-child(2)::before {{
+  border: 2px solid rgb{_NEGATIVE_RGB}; }}
+{_CHIP_COLOURS}
+.gradio-container .seg-chips label::before {{ box-shadow: 0 0 0 1px rgba(128, 128, 128, .55); }}
+.gradio-container .seg-chips label:last-child {{ border-style: dashed !important; }}
+.gradio-container .seg-chips label:last-child::before {{ content: none; }}
+/* The text boxes (names; a new object's name) as the controls: no block around them. */
+.gradio-container .seg-tools > .seg-names, .gradio-container .seg-tools > .seg-name {{
+  margin: 0 !important; padding: 0 !important; border: 0 !important;
+  background: transparent !important; box-shadow: none !important; min-width: 0 !important; }}
+.gradio-container .seg-tools > .seg-names {{ flex: 1 1 auto !important; }}
+.gradio-container .seg-tools > .seg-name {{ width: 150px !important; }}
+.gradio-container .seg-names input, .gradio-container .seg-names textarea,
+.gradio-container .seg-name input, .gradio-container .seg-name textarea {{
+  height: 34px !important; min-height: 0 !important; padding: 6px 16px !important;
+  box-sizing: border-box; border-radius: 99em; font-size: 13px; line-height: 20px;
+  resize: none; background: var(--block-background-fill) !important;
+  border: 1px solid var(--block-border-color) !important; box-shadow: none !important; }}
+.gradio-container .seg-names input:focus, .gradio-container .seg-names textarea:focus,
+.gradio-container .seg-name input:focus, .gradio-container .seg-name textarea:focus {{
+  border-color: var(--color-accent) !important; }}
+.pt-note, .pt-note p {{ font-size: 13px; margin: 0; color: var(--body-text-color-subdued); }}
+.seg-or {{ font-size: 13px; color: var(--body-text-color-subdued); white-space: nowrap;
+  line-height: 34px; }}
+.gradio-container .seg-tools > .seg-or-wrap {{ align-self: center; }}
+/* Segment with nothing new to segment: grey, as the quiet buttons, and inactive. */
+.gradio-container button.seg-go:disabled {{ opacity: 1; cursor: default;
+  background: var(--block-background-fill) !important;
+  border: 1px solid var(--block-border-color) !important;
+  color: var(--body-text-color-subdued) !important; }}
+/* The steps of "Add your own", numbered. */
+.seg-step {{ display: flex; align-items: center; gap: 8px; margin: 2px 0;
+  font-size: 13px; font-weight: 600; color: var(--body-text-color); }}
+.seg-step b {{ display: inline-grid; place-items: center; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--color-accent); color: #fff; font-size: 11px; }}
+/* "How it works", beside the upload. */
+.gradio-container .add-panel .block.seg-guide {{ padding: 10px 14px; border: 0;
+  border-radius: 10px; background: var(--background-fill-secondary); }}
+.gradio-container .seg-guide .prose {{ background: none; padding: 0; }}
+.seg-guide p {{ margin: 0 0 4px; font-size: 13px; line-height: 1.5;
+  color: var(--body-text-color-subdued); }}
+.seg-guide strong {{ color: var(--body-text-color); }}
+/* Step 3, under both columns: its title, then its buttons at the end. */
+.gradio-container .seg-final {{ align-items: center; gap: 8px; flex-wrap: wrap;
+  border-top: 1px solid var(--block-border-color); padding-top: 12px; margin-top: 4px; }}
+.gradio-container .seg-final > * {{ flex: 0 0 auto !important; min-width: 0 !important;
+  width: auto !important; }}
+.gradio-container .seg-final > :first-child {{ flex: 1 1 auto !important; }}
+/* A phone: Segment a full line over the image; the image box as tall as its image, not a
+   fixed height with bands; step 3's title on its own line, its two buttons sharing the
+   next. (Inside @media, a selector must not name .gradio-container: Gradio prefixes it.) */
+@media (max-width: 600px) {{
+  div.seg-run.seg-run {{ flex-wrap: wrap; }}
+  div.seg-run.seg-run > button {{ flex: 1 1 100% !important; }}   /* Segment, a full line */
+  div.seg-final.seg-final > :first-child {{ flex: 1 1 100% !important; }}
+  div.seg-final.seg-final > button {{ flex: 1 1 0 !important; }}
+  div.mask-canvas.mask-canvas, div.mask-canvas.mask-canvas .image-container,
+  div.mask-canvas.mask-canvas .image-frame {{ height: auto !important; }}
+  div.mask-canvas.mask-canvas img {{ height: auto !important; }}
+}}
 /* SAM3's progress under the image while it segments: an accent fill (a sliding stripe while
    it loads or waits), the stage on it. */
 .seg-bar {{ position: relative; height: 22px; border-radius: 99em; overflow: hidden;
@@ -301,19 +429,6 @@ def _natural_key(s: str):
 
 
 # --- images and masks ------------------------------------------------------------------
-
-def palette():
-    """The DAVIS palette: instance id -> colour, as the bundled masks use."""
-    pal = []
-    for i in range(256):
-        c, cid = [0, 0, 0], i
-        for j in range(8):
-            for k in range(3):
-                c[k] |= ((cid >> k) & 1) << (7 - j)
-            cid >>= 3
-        pal += c
-    return pal
-
 
 def _downscaled(img: Image.Image):
     """An RGB array, downscaled to ``MAX_SIDE`` on its long side."""
@@ -571,6 +686,22 @@ def _clicked(entries):
             and (e.get("target") or 1 in e["labels"])]
 
 
+def _prompt_of(classes, entries):
+    """What a segmentation reads of the prompt: the names, the clicks that change it, the
+    removals. Two prompts equal in this give the same masks."""
+    return _names(classes), _clicked(entries), _removed(entries)
+
+
+def _segment_button(classes, entries, ran):
+    """``(status line, Segment)``: Segment active (the accent) while the prompt differs from
+    the one the masks shown come from (``ran``, None before any), else grey and inactive; the
+    line says the masks are behind, and is left as it is otherwise."""
+    prompt = _prompt_of(classes, entries)
+    if prompt == ran or (ran is None and not any(prompt)):
+        return gr.skip(), gr.update(interactive=False, variant="secondary")
+    return _PENDING, gr.update(interactive=True, variant="primary")
+
+
 def _removed(entries):
     """``[(view, x, y)]``: the removal clicks."""
     return [(e["view"], *e["points"][0]) for e in entries or [] if e.get("remove")]
@@ -605,6 +736,10 @@ def _object_name(index, obj_id: int) -> str:
     return f"{name} {c.get('instance', 1)}" if same > 1 else name
 
 
+#: The last object chip: the clicks make a new object (named in the box beside it).
+_NEW_CHIP = ("+ New object", "new")
+
+
 def _targets(ids, index, target, name, entries):
     """``(target, selector, status, name box, Remove)`` for the clicks' target: the found
     objects to pick from, the one the clicks edit (None: a new object), and a line saying so.
@@ -617,16 +752,17 @@ def _targets(ids, index, target, name, entries):
             target = point
     found = sorted({int(i) for m in ids or [] for i in np.unique(m) if i})
     picked = _object_at(ids, target)
-    choices = [(_object_name(index, i), str(i)) for i in found]
+    choices = [(_object_name(index, i), str(i)) for i in found] + [_NEW_CHIP]
     if picked:
         note = (f"Clicks refine **{html.escape(_object_name(index, picked))}** (outlined): "
-                "Add (+) grows it, Carve (−) cuts it, on any view.")
+                "Add grows it, Carve cuts it, on any view.")
+    elif found:
+        note = ("Clicks make a **new object**: pick a found one above, or click it on the "
+                "image, to refine it instead.")
     else:
-        note = ("Clicks make a **new object**"
-                + (" (or click a found object to refine it)" if found else "") + ", named:")
-    return (target, gr.update(choices=choices, value=str(picked) if picked else None,
-                              visible=bool(found)), note,
-            gr.update(visible=not picked), gr.update(visible=bool(picked)))
+        note = "Clicks make a **new object**, named in the box beside “+ New object”."
+    return (target, gr.update(choices=choices, value=str(picked) if picked else _NEW_CHIP[1]),
+            note, gr.update(visible=not picked), gr.update(visible=bool(picked)))
 
 
 def _pt_draw(base, entries, view: int = 0, selected=None):
@@ -1224,6 +1360,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     warm_key = [None]
     seg_lock = threading.Lock() if roomy else run_slots
     live_latest: dict = {}   # session -> its newest live preview request (``live_masks``)
+    segmenting: set = set()   # sessions whose live preview SAM3 is running (clicks wait)
 
     def wait_for_gpu(lock, session, waiting):
         """Take ``lock`` (the caller releases it), yielding ``waiting`` (the outputs that
@@ -1361,6 +1498,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             # In this request's context: ZeroGPU reads the visitor from it.
             worker = threading.Thread(target=contextvars.copy_context().run, args=(work,),
                                       daemon=True)
+            segmenting.add(session)
             worker.start()
             began = time.monotonic()
             guess = _segment_guess(len(names) + len(_clicked(entries)), len(frames))
@@ -1383,6 +1521,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         finally:
             if worker is not None:
                 worker.join()   # the lock is SAM3's until it is done, page gone or not
+                segmenting.discard(session)
             seg_lock.release()
         found = bool(masks) and any(m.any() for m in masks)
         shown = ([_live_overlay(f, m) for f, m in zip(frames, masks, strict=True)] if found
@@ -1857,7 +1996,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 gr.HTML('<div class="section-title first">Add your own</div>', padding=False)
                 with gr.Column(elem_classes=["add-panel"]):
                     with gr.Row():
-                        with gr.Column(scale=2, min_width=280):
+                        with gr.Column(scale=1, min_width=260):
+                            gr.HTML('<div class="seg-step"><b>1</b> Upload</div>', padding=False)
                             if mode == "dynamic":
                                 upload = gr.File(
                                     label="One video, or the frames of a clip (sorted by "
@@ -1876,56 +2016,72 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 # upload itself, failing with no word on a file it cannot read.
                                 upload = gr.File(label="One image", file_count="single",
                                                  file_types=[*_IMAGE_EXTS], type="filepath")
-                            classes = gr.Textbox(
-                                label="What to reconstruct (comma-separated)", value="",
-                                placeholder="e.g. mug, plush toy",
-                                info="Name the objects, or click them on the image; then "
-                                     "Segment (or Enter here).")
-                            with gr.Row():
-                                # Back: the panel closes, keeping what is in it for next time.
-                                back_btn = gr.Button("← Back to the scenes", scale=1)
-                                prep_btn = gr.Button("Add to scenes", variant="primary", scale=2,
-                                                     interactive=False)   # until an upload is read
-                            add_note = gr.Markdown("")
-                            added = gr.State(False)
-                        with gr.Column(scale=3, min_width=320, visible=False) as mask_view:
-                            # The toolbar: SAM3 runs only on Segment; a click only marks the
-                            # image, for the object the line under it names.
+                            gr.Markdown(_HOW_IT_WORKS, elem_classes=["seg-guide"])
+                        with gr.Column(scale=2, min_width=320, visible=False) as mask_view:
+                            # Step 2, over the image: the two ways to prompt SAM3, which
+                            # combine: names (each finds every match), and clicks (Add / Carve,
+                            # Undo, Clear); Segment, the one thing that runs SAM3; then the
+                            # objects as chips in their masks' colours, the one the clicks
+                            # refine selected, and "+ New object" last.
+                            gr.HTML('<div class="seg-step"><b>2</b> Mark the objects: by name, '
+                                    'by clicking, or both</div>', padding=False)
                             with gr.Row(elem_classes=["seg-tools"]):
-                                segment_btn = gr.Button("Segment", variant="primary", size="sm",
-                                                        scale=0, min_width=110)
+                                classes = gr.Textbox(
+                                    value="", show_label=False, container=False,
+                                    placeholder="Find by name: mug, plush toy… (each finds "
+                                                "every match)",
+                                    elem_classes=["seg-names"])
+                            with gr.Row(elem_classes=["seg-tools"]):
+                                gr.HTML('<span class="seg-or">or click on the image:</span>',
+                                        padding=False, elem_classes=["seg-or-wrap"])
                                 point_kind = gr.Radio(
-                                    [("Add (+)", "add"), ("Carve (−)", "carve")], value="add",
-                                    show_label=False, container=False, scale=0, min_width=190)
-                                undo_btn = gr.Button("Undo", size="sm", scale=0, min_width=70)
-                                clear_btn = gr.Button("Clear clicks", size="sm", scale=0,
-                                                      min_width=100)
+                                    [("Add", "add"), ("Carve", "carve")], value="add",
+                                    show_label=False, container=False, elem_classes=["seg-mode"])
+                                undo_btn = gr.Button("↶ Undo", size="sm",
+                                                     elem_classes=["seg-quiet"])
+                                clear_btn = gr.Button("Clear clicks", size="sm",
+                                                      elem_classes=["seg-quiet"])
                             with gr.Row(elem_classes=["seg-tools"]):
-                                pt_note = gr.Markdown("", elem_classes=["pt-note"])
+                                target_pick = gr.Radio(
+                                    [_NEW_CHIP], value=_NEW_CHIP[1], show_label=False,
+                                    container=False, elem_classes=["seg-chips"])
                                 obj_name = gr.Textbox(value="object", show_label=False,
-                                                      placeholder="new object's name",
-                                                      container=False, scale=0, min_width=130)
-                                new_btn = gr.Button("+ New object", size="sm", scale=0,
-                                                    min_width=110)
-                                remove_btn = gr.Button("Remove object", size="sm", scale=0,
-                                                       min_width=120, visible=False)
-                            target_pick = gr.Radio(
-                                [], value=None, label="Found objects: pick one to refine it",
-                                visible=False, elem_classes=["seg-objects"])
+                                                      placeholder="its name", container=False,
+                                                      elem_classes=["seg-name"])
+                                remove_btn = gr.Button("✕ Remove", size="sm", visible=False,
+                                                       elem_classes=["seg-quiet"])
+                            # Segment right over the image, for the names and the clicks alike:
+                            # beside it, what a click does now.
+                            with gr.Row(elem_classes=["seg-tools", "seg-run"]):
+                                pt_note = gr.Markdown("", elem_classes=["pt-note"])
+                                segment_btn = gr.Button("Segment", variant="secondary",
+                                                        interactive=False,   # until a prompt
+                                                        elem_classes=["seg-go"])
                             canvas = gr.Image(show_label=False, type="numpy", interactive=False,
                                               height=_CANVAS_PX, show_download_button=False,
                                               show_share_button=False,
                                               elem_classes=["mask-canvas"])
+                            if mode != "image":
+                                gr.HTML(f'<div class="field-title">All {_view_noun(mode)}s: click '
+                                        'one to show and click it above</div>', padding=False)
+                            strip = gr.Gallery(
+                                show_label=False, visible=mode != "image", columns=_GRID_COLS,
+                                height=150, object_fit="contain", allow_preview=False,
+                                show_share_button=False, elem_classes=["strip"])
                             # Under the image, not over it: the image never moves under a click.
                             seg_bar = gr.HTML("", padding=False)
                             live_note = gr.Markdown("", elem_classes=["live-note"])
-                            if mode != "image":
-                                gr.HTML(f'<div class="field-title">All {_view_noun(mode)}s: click '
-                                        'one to prompt on it</div>', padding=False)
-                            strip = gr.Gallery(
-                                show_label=False, visible=mode != "image", columns=_GRID_COLS,
-                                height=_GALLERY_PX, object_fit="contain", allow_preview=False,
-                                show_share_button=False, elem_classes=["strip"])
+                    # Step 3 under both columns, so a phone stacks the steps in order.
+                    with gr.Row(elem_classes=["seg-final"]):
+                        gr.HTML('<div class="seg-step"><b>3</b> Add it to the scenes</div>',
+                                padding=False)
+                        # Back: the panel closes, keeping what is in it for next time.
+                        back_btn = gr.Button("← Back to scenes", elem_classes=["seg-quiet"])
+                        prep_btn = gr.Button("Add to scenes", variant="primary",
+                                             elem_classes=["seg-go"],
+                                             interactive=False)   # until an upload is read
+                    add_note = gr.Markdown("")
+                    added = gr.State(False)
                 pts_state = gr.State([])        # the clicks (see "prompts by clicks")
                 frames_state = gr.State([])     # every view, at preview size
                 shown_state = gr.State([])      # every view with its last masks
@@ -1933,6 +2089,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 ids_state = gr.State([])        # every view's object ids, from the last masks
                 index_state = gr.State({})      # their names
                 target_state = gr.State(None)   # [view, x, y] in the object clicks refine
+                ran_state = gr.State(None)      # the prompt the masks shown come from
 
         # SAM3 runs on Segment (or Enter in the names box) only; its bar says how far it is.
         live = dict(fn=_with_session(live_masks, mode),
@@ -1943,10 +2100,14 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                        inputs=[ids_state, index_state, target_state, obj_name, pts_state],
                        outputs=[target_state, target_pick, pt_note, obj_name, remove_btn])
         # A change to the prompt (names, clicks) only says the masks are now behind it.
-        pending = dict(fn=lambda: _PENDING, outputs=live_note, queue=False,
-                       show_progress="hidden")
-        segment_btn.click(**live).then(**targets)
-        classes.submit(**live).then(**targets)
+        # Segment is active only while the prompt differs from the one the masks come from: set
+        # after every change to it, and after each run (a change made during the run keeps it).
+        pending = dict(fn=_segment_button, inputs=[classes, pts_state, ran_state],
+                       outputs=[live_note, segment_btn], queue=False, show_progress="hidden")
+        ran = dict(fn=_prompt_of, inputs=[classes, pts_state], outputs=ran_state, queue=False,
+                   show_progress="hidden")
+        segment_btn.click(**ran).then(**live).then(**targets).then(**pending)
+        classes.submit(**ran).then(**live).then(**targets).then(**pending)
         classes.input(**pending)
 
         def load_canvas(ups):
@@ -1955,12 +2116,13 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 gr.Warning(why)
             return (frames[0] if frames else None, frames, frames, frames, 0, [], [], {}, None,
                     gr.update(interactive=bool(frames)), gr.update(visible=bool(frames)),
-                    f"Error: {why}" if why else "", _FIRST_PROMPT if frames else "", "")
+                    f"Error: {why}" if why else "", _FIRST_PROMPT if frames else "", "", None)
 
         upload.change(load_canvas, inputs=upload,
                       outputs=[canvas, strip, frames_state, shown_state, view_state, pts_state,
                                ids_state, index_state, target_state, prep_btn, mask_view,
-                               add_note, live_note, seg_bar]).then(**targets)
+                               add_note, live_note, seg_bar, ran_state]).then(
+            **targets).then(**pending)
 
         def redraw(entries, shown, view, ids, target):
             """The clicks at once, on the last masks (the new ones follow)."""
@@ -1975,9 +2137,14 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     concurrency_limit=1)
         state = [shown_state, view_state, ids_state]
 
-        def click(entries, shown, view, ids, target, kind, name, evt: gr.SelectData):
+        def click(entries, shown, view, ids, target, kind, name, evt: gr.SelectData,
+                  request: gr.Request):
             """A click on the prompt view: on a found object while making a new one, it
-            selects that object (and refines it); otherwise it is the target's."""
+            selects that object (and refines it); otherwise it is the target's. Ignored while
+            SAM3 segments: the masks it would be read against are about to change."""
+            if request.session_hash in segmenting:
+                gr.Info("SAM3 is still segmenting: click again once it is done.")
+                return gr.skip(), gr.skip(), gr.skip()
             if not shown:
                 return gr.skip(), gr.skip(), gr.skip()
             h, w = np.shape(shown[view])[:2]
@@ -1987,10 +2154,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return redraw(_pt_add(entries, point[1:], kind, name, view, target), shown, view,
                           ids, target)
 
-        def pick_target(choice, entries, shown, view, ids):
-            """The selector: a found object (its deepest point)."""
+        def pick_target(choice, entries, shown, view, ids, name):
+            """A chip: a found object (its deepest point), or "+ New object"."""
             if not choice:
                 return gr.skip(), gr.skip(), gr.skip()
+            if choice == _NEW_CHIP[1]:
+                return redraw(_pt_new_object(entries, name, view), shown, view, ids, None)
             return redraw(entries, shown, view, ids, _inside(ids, int(choice), view))
 
         def pick_view(shown, entries, ids, target, evt: gr.SelectData):
@@ -1998,10 +2167,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
         canvas.select(click, inputs=[pts_state, *state, target_state, point_kind, obj_name],
                       **edit).then(**targets).then(**pending)
-        target_pick.input(pick_target, inputs=[target_pick, pts_state, *state],
+        target_pick.input(pick_target, inputs=[target_pick, pts_state, *state, obj_name],
                           **edit).then(**targets)
-        new_btn.click(lambda e, sh, v, ids, n: redraw(_pt_new_object(e, n, v), sh, v, ids, None),
-                      inputs=[pts_state, *state, obj_name], **edit).then(**targets)
         obj_name.input(**targets)
         strip.select(pick_view, inputs=[shown_state, pts_state, ids_state, target_state],
                      outputs=[view_state, canvas])
