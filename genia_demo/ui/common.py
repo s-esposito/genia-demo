@@ -38,7 +38,26 @@ CSS = style.CSS + """
               box-shadow: none !important; }
 .progress-bar, .progress-bar-wrap, .progress-level, .progress-level-inner,
 .progress-text, .eta-bar { display: none !important; }
+.gd-off { display: none !important; }
 """
+
+
+def off(shown: bool) -> list[str]:
+    """A container's ``elem_classes`` for its first state under ``toggle_js``."""
+    return [] if shown else ["gd-off"]
+
+
+def toggle_js(on_ids, off_ids=()) -> str:
+    """A browser-only listener showing the containers ``on_ids`` (and hiding ``off_ids``)
+    when given True, the reverse when given False, and as True when given nothing.
+
+    Containers are never shown or hidden by a ``visible`` update: Gradio 6 (6.17) passes any
+    update of a mounted container on to every component inside it, so showing one also
+    showed what was hidden in it (the Stop button, the report button), and hiding one hid
+    what should stay. They stay mounted and visible to Gradio; a class hides them."""
+    return ("(on = true) => { %s }" % " ".join(
+        f"document.getElementById({i!r})?.classList.toggle('gd-off', {neg}on);"
+        for ids, neg in ((on_ids, "!"), (off_ids, "!!")) for i in ids))
 
 
 @contextlib.contextmanager
@@ -136,22 +155,26 @@ def run_stop_buttons(label: str):
     return run, stop
 
 
-def wire_run(run, stop, handler, inputs, outputs, halt, lock=()):
+def wire_run(run, stop, handler, inputs, outputs, halt, start=None, lock=()):
     """Swap Run for Stop, stream ``handler`` into ``outputs``, swap back (also on failure).
 
     The swaps and ``halt`` are ``queue=False``: they answer at once, never queued behind
     other requests. ``halt`` reports into the status line, ``outputs[1]``, which the first
-    swap also sets to "Starting…": Stop appears with it, not seconds before the run's own
-    first line (the run itself is queued). ``lock`` goes non-interactive for the run's
-    duration.
+    swap also sets to "Starting…". The run itself is queued, so Stop shows before it begins:
+    ``start(request)``, called with that first swap, is what lets ``halt`` stop it already
+    then. ``lock`` goes non-interactive for the run's duration.
     """
     def swap(running: bool):
         return (gr.update(visible=not running), gr.update(visible=running),
                 *(gr.update(interactive=not running) for _ in lock))
 
+    def begin(request: gr.Request):
+        if start:
+            start(request)
+        return *swap(True), "Starting…"
+
     swapped = [run, stop, *lock]
-    ev = run.click(lambda: (*swap(True), "Starting…"), outputs=[*swapped, outputs[1]],
-                   queue=False)
+    ev = run.click(begin, outputs=[*swapped, outputs[1]], queue=False)
     ev = ev.then(handler, inputs=inputs, outputs=outputs)
     ev.then(lambda: swap(False), outputs=swapped, queue=False)
     stop.click(halt, outputs=outputs[1], queue=False)

@@ -1342,9 +1342,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     if not gpu_error():
         runner.start()   # loads while the visitor picks a scene (in process: before launch)
     # Per session (Gradio's session hash): its live run, as the callable that stops it, and
-    # each mode panel's replay in progress, so Stop reaches only the visitor's own.
+    # each mode panel's replay in progress, so Stop reaches only the visitor's own; and the
+    # Event its Stop sets (``arm``), which the run reads until it has one of those to stop.
     running: dict = {}
     replaying: dict = {}
+    halted: dict = {}
     thumb_root = work_dir / "thumbs"   # the bundled scenes' (each session's are its own)
     replay_root = work_dir / "replays"   # demo/record_examples.py writes them
     recordings = getattr(method, "RECORDINGS", True)   # False: every run is live
@@ -1418,18 +1420,15 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         """Take ``lock`` (the caller releases it), yielding ``waiting`` (the outputs that
         say so) each second meanwhile: each yield also lets Gradio drop the request of a page
         that has gone. With a ``session``, its Stop ends the wait: False, without the lock."""
-        stop = threading.Event()
-        if session:
-            running[session] = stop.set
-        try:
-            while not lock.acquire(timeout=1):
-                if stop.is_set():
-                    return False
-                yield waiting
-            return True
-        finally:
-            if session and running.get(session) == stop.set:
-                running.pop(session)
+        stop = halted.get(session) or threading.Event()
+        while not lock.acquire(timeout=1):
+            if stop.is_set():
+                return False
+            yield waiting
+        if stop.is_set():
+            lock.release()
+            return False
+        return True
 
     def _checked_upload(mode, uploads, classes, entries):
         """``(views, names)`` of an upload about to be added; gr.Error saying what is amiss."""
@@ -1657,12 +1656,23 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             + (f" {', or '.join(tips)}." if tips else "")))
 
     def stop_session(session) -> bool:
-        """Stop ``session``'s live run and replays (never another's); whether any was going."""
+        """Stop ``session``'s live run and replays (never another's), or its Reconstruct
+        not started yet; whether any was going."""
+        if pending := halted.get(session):
+            pending.set()
         stops = [running.get(session)] + [p.stop for m in modes
                                           if (p := replaying.get((session, m)))]
         for stop in filter(None, stops):
             stop()   # a live run: the worker's process group, or the in-process run; a replay
-        return any(stops)
+        return bool(pending) or any(stops)
+
+    def arm(request: gr.Request):
+        """A Reconstruct clicked: its Stop shows now, and stops it from now on."""
+        halted[request.session_hash] = threading.Event()
+
+    def stopped(session) -> bool:
+        """Whether ``session``'s Stop was pressed (since its last Reconstruct)."""
+        return bool((pending := halted.get(session)) and pending.is_set())
 
     def halt(request: gr.Request):
         return "Stopping…" if stop_session(request.session_hash) else "Nothing is running."
@@ -1693,6 +1703,16 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         ``play`` (the panel's "Play recorded runs" box) is ticked, without a GPU; anything
         else runs live. ``intermediate``: the 3D view also shows the blocks' previews as they
         come. ``controls``: the option boxes, then the choice menus."""
+        try:
+            yield from _run(mode, scene_dir, session, play, intermediate, low_vram, extra,
+                            *controls)
+        finally:
+            halted.pop(session, None)
+
+    def _run(mode, scene_dir, session, play, intermediate, low_vram, extra, *controls):
+        if stopped(session):
+            yield gr.skip(), "Stopped", *[gr.skip()] * 4
+            return
         if not scene_dir:
             raise gr.Error("Select or add a scene first.")
         options = method.options(mode)
@@ -1739,6 +1759,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if command or (stage and not roomy):
                 runner.stop()   # the warm worker, whose models the run needs the room of
 
+            def stop():
+                if stage:
+                    stage.stop()
+                job.stop()
+
             def source():
                 if stage:
                     yield from stage.run()
@@ -1746,14 +1771,21 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         return
                 yield from (job.run() if command else job.run(overrides))
 
-            def stop():
-                if stage:
-                    stage.stop()
-                job.stop()
+            def checked(chunks):
+                """``chunks``, stopped again after each once Stop was pressed: a Stop pressed
+                before the run's process existed had nothing to end (a stopped worker or
+                command starts its own on ``run``)."""
+                for chunk in chunks:
+                    yield chunk
+                    if stopped(session):
+                        stop()
 
             running[session] = stop
             try:
-                yield from stream(run_dir, source(),
+                if stopped(session):   # pressed while it was being set up
+                    yield gr.skip(), "Stopped", *[gr.skip()] * 4
+                    return
+                yield from stream(run_dir, checked(source()),
                                   lambda: (stage and stage.returncode) or job.returncode,
                                   abandon=stop, intermediate=intermediate,
                                   objects=_object_count(mode, scene_dir))
@@ -1784,6 +1816,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             raise gr.Error("This example's published recording is of other inputs or "
                            "settings: untick **Play recorded runs** to reconstruct it live.")
         playback = replaying[(session, mode)] = replay_mod.Replay(root)
+        if stopped(session):   # pressed while it was fetched
+            playback.stop()
         note = ("Recorded run of this example · untick **Play recorded runs** to "
                 "reconstruct it again")
         try:
@@ -1919,19 +1953,17 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return
         yield gr.update(value="Sent, thank you"), "The authors have the log and settings."
 
-    def _adding(on):
-        """Open (or close) "Add your own": it takes the selected scene's place."""
-        return on, gr.update(visible=on), gr.update(visible=not on)
-
     def mode_panel(mode, visible):
         staged = scenes(mode)
         first = staged[0] if staged else None
         init_gallery, init_status = describe(mode, first)
-        with gr.Column(visible=visible) as panel:
+        with gr.Column(elem_id=f"panel-{mode}", elem_classes=gc.off(visible)):
             selected = gr.State(first)
             scene_list = gr.State(staged)
             with gr.Column(elem_classes=["tile-panel"]):
-                add_open = gr.State(not staged)
+                # Whether "Add your own" is open, in the selected scene's place (a hidden box,
+                # not a State: the browser swaps the two, toggle_js).
+                add_open = gr.Checkbox(not staged, visible="hidden")
 
                 @gr.render(inputs=[scene_list, selected, add_open])
                 def _grid(names, current, adding):
@@ -1939,8 +1971,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         with gr.Column(scale=0, min_width=_CARD_PX, elem_classes=["scene-cell"]):
                             add_card = gr.Button("+ Add your own", elem_classes=[
                                 "add-card", *(["selected"] if adding else [])])
-                        add_card.click(lambda shown: _adding(not shown), inputs=add_open,
-                                       outputs=[add_open, add_box, scene_box])
+                        add_card.click(lambda shown: not shown, inputs=add_open,
+                                       outputs=add_open)
                         for card in scene_cards(mode, names):   # none is selected while adding
                             picked = ["selected"] if card["dir"] == current and not adding else []
                             with gr.Column(scale=0, min_width=card["width"],
@@ -1952,10 +1984,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                                  elem_classes=["scene-card", *picked])
                             thumb.select(functools.partial(select_scene, mode, card["dir"]),
                                          outputs=[selected, gallery, status]).then(
-                                lambda: _adding(False), outputs=[add_open, add_box, scene_box])
+                                lambda: False, outputs=add_open)
 
             # The selected scene: run it, its settings, its 3D view (hidden while adding).
-            with gr.Column(visible=bool(staged)) as scene_box:
+            with gr.Column(elem_id=f"scene-{mode}", elem_classes=gc.off(bool(staged))):
                 with gr.Row():
                     with gr.Column(scale=1):
                         gr.HTML('<div class="section-title first">Selected scene</div>',
@@ -2045,7 +2077,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
             # "Add your own", opened by its card among the examples, in the selected scene's
             # place: what to upload and name beside a large view of SAM3's masks.
-            with gr.Column(visible=not staged) as add_box:
+            with gr.Column(elem_id=f"add-{mode}", elem_classes=gc.off(not staged)):
                 gr.HTML('<div class="section-title first">Add your own</div>', padding=False)
                 with gr.Column(elem_classes=["add-panel"]):
                     with gr.Row():
@@ -2070,7 +2102,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                 upload = gr.File(label="One image", file_count="single",
                                                  file_types=[*_IMAGE_EXTS], type="filepath")
                             gr.Markdown(_HOW_IT_WORKS, elem_classes=["seg-guide"])
-                        with gr.Column(scale=2, min_width=320, visible=False) as mask_view:
+                        # Whether there are frames to mark (it shows the masks' column).
+                        has_frames = gr.Checkbox(False, visible="hidden")
+                        with gr.Column(scale=2, min_width=320, elem_id=f"masks-{mode}",
+                                       elem_classes=gc.off(False)):
                             # Step 2, over the image: the two ways to prompt SAM3, which
                             # combine: names (each finds every match), and clicks (Add / Carve,
                             # Undo, Clear); Segment, the one thing that runs SAM3; then the
@@ -2168,12 +2203,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if why:
                 gr.Warning(why)
             return (frames[0] if frames else None, frames, frames, frames, 0, [], [], {}, None,
-                    gr.update(interactive=bool(frames)), gr.update(visible=bool(frames)),
+                    gr.update(interactive=bool(frames)), bool(frames),
                     f"Error: {why}" if why else "", _FIRST_PROMPT if frames else "", "", None)
 
         upload.change(load_canvas, inputs=upload,
                       outputs=[canvas, strip, frames_state, shown_state, view_state, pts_state,
-                               ids_state, index_state, target_state, prep_btn, mask_view,
+                               ids_state, index_state, target_state, prep_btn, has_frames,
                                add_note, live_note, seg_bar, ran_state]).then(
             **targets).then(**pending)
 
@@ -2234,20 +2269,22 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         clear_btn.click(lambda sh, v, ids: redraw([], sh, v, ids, None), inputs=state,
                         **edit).then(**targets).then(**pending)
 
-        back_btn.click(lambda: _adding(False), outputs=[add_open, add_box, scene_box])
+        back_btn.click(lambda: False, outputs=add_open)
+        add_open.change(None, inputs=add_open, js=gc.toggle_js([f"add-{mode}"], [f"scene-{mode}"]))
+        has_frames.change(None, inputs=has_frames, js=gc.toggle_js([f"masks-{mode}"]))
 
         def after_add(ok):
             """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
             if not ok:
-                return (gr.skip(),) * 8
-            return *_adding(False), None, "", [], None, None
+                return (gr.skip(),) * 6
+            return False, None, "", [], None, None
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
                        outputs=[selected, scene_list, gallery, status, added,
                                 add_note]).success(
-            after_add, inputs=added, outputs=[add_open, add_box, scene_box, upload, classes,
+            after_add, inputs=added, outputs=[add_open, upload, classes,
                                               pts_state, target_state, ran_state])
         # A newly selected scene sets its settings, and "Play recorded runs" follows both.
         controls = [*options, *choices]
@@ -2281,11 +2318,10 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                           queue=False)
         report_btn.click(_with_session(send_report, mode), inputs=run_status,
                          outputs=[report_btn, report_note])
-        return panel, dict(run=run_btn, stop=stop_btn, handler=_with_session(run, mode),
-                           inputs=[selected, play_recorded, intermediate, low_vram, extra,
-                                   *options,
-                                   *choices],
-                           outputs=run_outputs)
+        return dict(run=run_btn, stop=stop_btn, handler=_with_session(run, mode),
+                    inputs=[selected, play_recorded, intermediate, low_vram, extra,
+                            *options, *choices],
+                    outputs=run_outputs)
 
     first_mode = next(iter(modes))
     with gr.Blocks(title=method.NAME,
@@ -2305,17 +2341,16 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                  variant="primary" if mode == first_mode else "secondary")
                        for mode, label in modes.items()]
         built = [mode_panel(mode, mode == first_mode) for mode in modes]
-        panels = [panel for panel, _ in built]
 
         def switch(target):
-            return ([gr.update(visible=m == target) for m in modes]
-                    + [gr.update(variant="primary" if m == target else "secondary")
-                       for m in modes])
+            return [gr.update(variant="primary" if m == target else "secondary") for m in modes]
 
         for mode, button in zip(modes, buttons, strict=True):
-            button.click(functools.partial(switch, mode), outputs=panels + buttons, queue=False)
-        for _, w in built:
-            gc.wire_run(**w, halt=halt, lock=buttons)
+            button.click(None, js=gc.toggle_js([f"panel-{mode}"],
+                                               [f"panel-{m}" for m in modes if m != mode]))
+            button.click(functools.partial(switch, mode), outputs=buttons, queue=False)
+        for w in built:
+            gc.wire_run(**w, halt=halt, start=arm, lock=buttons)
         gc.credits(f"{method.NAME} demo {method.VERSION}" if getattr(method, "VERSION", "")
                    else "", reports=report.enabled())
     return demo
