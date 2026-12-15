@@ -106,7 +106,7 @@ several methods share one Python environment. The warm worker is a child process
 | `gpu_seconds(overrides)` | GPU time a run asks ZeroGPU for |
 | `stage_seconds(cmd)` | The same for a stage. Needed only when `run_overrides` returns stages |
 | `stage_in_process(cmd, stop_file)` | Optional. A stage run in this process (ZeroGPU) |
-| `STEPS` | The step table's `(block, config section)` pairs, in run order |
+| `STEPS` | The step table's `(block, config section)` pairs, in run order, or a function of the run's config (a dict) giving its enabled blocks in order (a host whose runs differ in their blocks) |
 | `STEP_LABELS` | Optional. What the status line calls each step, `{block: text}` |
 | `SHOWN_TASKS` | Optional. Parts of `@@progress` loop names a step's status line names while they run, with how far they are |
 | `PHASES` | `(line the run prints, status shown)` pairs for its startup |

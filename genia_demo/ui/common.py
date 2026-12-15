@@ -215,7 +215,7 @@ def mmss(seconds: float) -> str:
 # --- what the run is doing, read off its own log and config ---------------------------
 
 #: A block starts with a rule naming it, e.g. ``──── SHAPE_INIT: Shape Init (…) ────``;
-#: FINAL starts with the ``EVALUATION`` one.
+#: FINAL starts with the ``EVALUATION`` one, or its own.
 _BANNER = re.compile(r"─ ([A-Z][A-Z0-9_]+): (\S*)")
 _DONE = "Pipeline complete!"
 _STATUS_MARK = {"done": "✅", "running": "🔄", "pending": "⚪"}
@@ -223,8 +223,9 @@ _STATUS_MARK = {"done": "✅", "running": "🔄", "pending": "⚪"}
 
 def _steps(run_dir: Path, blocks) -> list[str] | None:
     """The run's steps in order: preprocessing, each enabled block of ``blocks`` (``(block,
-    config section)`` in run order), final; None before its ``config.yaml`` lands (it is
-    written before the first block)."""
+    config section)`` in run order, or a function of the run's config giving the enabled
+    blocks), final; None before its ``config.yaml`` lands (it is written before the first
+    block)."""
     cfg_path = Path(run_dir) / "config.yaml"
     if not cfg_path.is_file():
         return None
@@ -233,7 +234,8 @@ def _steps(run_dir: Path, blocks) -> list[str] | None:
         cfg = yaml.safe_load(cfg_path.read_text()) or {}
     except yaml.YAMLError:
         return None   # caught mid-write
-    enabled = [b for b, section in blocks if (cfg.get(section) or {}).get("enabled")]
+    enabled = (blocks(cfg) if callable(blocks) else
+               [b for b, section in blocks if (cfg.get(section) or {}).get("enabled")])
     return ["preprocessing", *enabled, "final"]
 
 
@@ -242,25 +244,23 @@ def starts_block(line: str) -> bool:
     return bool(_BANNER.search(line))
 
 
-def _running_step(log: str) -> str:
+def _running_step(log: str, steps: list[str]) -> str | None:
+    """The last of ``steps`` whose banner ``log`` has, None before the first; any other banner
+    (a disabled block's "SKIPPED") is no step of this run."""
     # A block's own evaluation ("EVALUATION: After <block>") is still that block's step;
     # only "EVALUATION: Final state" is FINAL's.
-    banners = [name for name, word in _BANNER.findall(log)
-               if name != "EVALUATION" or word == "Final"]
-    if not banners:
-        return "preprocessing"
-    last = banners[-1].lower()
-    return "final" if last == "evaluation" else last
+    started = ("final" if name == "EVALUATION" else name.lower()
+               for name, word in reversed(_BANNER.findall(log))
+               if name != "EVALUATION" or word == "Final")
+    return next((name for name in started if name in steps), None)
 
 
 def _position(run_dir: Path, log: str, blocks):
     """``(index, steps)`` of the running block among the run's steps, or None before the
     first block."""
     steps = _steps(run_dir, blocks)
-    if steps is None or not _BANNER.search(log):
-        return None
-    current = _running_step(log)
-    return (steps.index(current) if current in steps else 0), steps
+    current = steps and _running_step(log, steps)
+    return (steps.index(current), steps) if current else None
 
 
 def _phase(log: str, phases=(), run_dir=None, blocks=(), labels=None, tasks=None,
@@ -424,8 +424,7 @@ def block_progress(run_dir: Path, log: str, name: str, blocks) -> str:
     if steps is None:
         return f"**{name}** · starting…"
     complete = _DONE in log
-    current = None if complete else _running_step(log)
-    index = len(steps) if complete else (steps.index(current) if current in steps else 0)
+    index = len(steps) if complete else steps.index(_running_step(log, steps) or steps[0])
     lines = [f"**{name}** · {index}/{len(steps)} steps"]
     for i, name in enumerate(steps):
         status = "done" if i < index else "running" if i == index else "pending"
