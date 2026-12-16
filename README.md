@@ -77,7 +77,7 @@ several methods share one Python environment. The warm worker is a child process
 | `VERSION` | Optional. Shown in the footer as `<NAME> demo <VERSION>`, to tell which version a host runs |
 | `LINKS` | Optional. Header links, `(label, url)` pairs |
 | `MODES`, `DEV_MODES` | Settings offered, `{mode: header label}` (`DEV_MODES` only with `--dev`). Mode names are `image`, `multiview` and `dynamic`: the upload widgets depend on them |
-| `DEV_SOURCES` | Optional. `{mode: {label: folder}}`: more folders of scenes, picked above the gallery with `--dev` ("Scenes from"), laid out as `source_files` says. The `image` mode shows a scene's first view. A run of one adds `--source <label>` to `run_overrides`' `args` |
+| `DEV_SOURCES` | Optional. `{mode: {label: folder}}`: more folders of scenes, picked at the end of the gallery's title line with `--dev`, laid out as `source_files` says. The `image` mode shows a scene's first view. A run of one adds `--source <label>` to `run_overrides`' `args` |
 | `source_files(label, scene)` | With `DEV_SOURCES`: `([(rgb, mask), …], classes_json)` of a scene, the mask being the RGB's path where it is its alpha; `([], None)` for a folder that is no scene |
 | `offered(menu, name, source)` | Optional. Whether a menu's choice is listed for a scene of `source` (`None`: an example or upload), e.g. a dataset's ground truth |
 | `CLIP_FRAMES` | Frames an uploaded video is sampled to, in `dynamic` |
@@ -109,7 +109,7 @@ several methods share one Python environment. The warm worker is a child process
 | `gpu_seconds(overrides)` | GPU time a run asks ZeroGPU for |
 | `stage_seconds(cmd)` | The same for a stage. Needed only when `run_overrides` returns stages |
 | `stage_in_process(cmd, stop_file)` | Optional. A stage run in this process (ZeroGPU) |
-| `STEPS` | The step table's `(block, config section)` pairs, in run order, or a function of the run's config (a dict) giving its enabled blocks in order (a host whose runs differ in their blocks) |
+| `STEPS` | The steps' `(block, config section)` pairs, in run order, or a function of the run's config (a dict) giving its enabled blocks in order (a host whose runs differ in their blocks) |
 | `STEP_LABELS` | Optional. What the status line calls each step, `{block: text}` |
 | `SHOWN_TASKS` | Optional. Parts of `@@progress` loop names a step's status line names while they run, with how far they are |
 | `PHASES` | `(line the run prints, status shown)` pairs for its startup |
@@ -117,7 +117,7 @@ several methods share one Python environment. The warm worker is a child process
 ### What the app reads from a run
 
 - `KEEP` in `genia_demo/ui/replay.py` lists the files the app reads from a run's output
-  folder: the step table's config, the 3D view's sources and the downloads.
+  folder: the steps' config, the 3D view's sources and the downloads.
 - `live_poses.json`, rewritten while the run places its objects, moves the previews in the
   3D view.
 - `preprocessing/colmap/object_bounds.json` (`{"min": [x, y, z], "max": [x, y, z]}`, the

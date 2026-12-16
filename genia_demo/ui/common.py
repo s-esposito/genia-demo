@@ -2,7 +2,7 @@
 
 """The demo app's look and its run chrome: theme, header, credits, Run/Stop, status lines.
 
-The look is ``style.py``'s, after 3DView. The status line and the step table read the run
+The look is ``style.py``'s, after 3DView. The status line and the steps read the run
 itself (its log banners, its ``config.yaml``). Nothing here names a method: the startup
 markers and the block list come from ``demo/method.py``.
 """
@@ -218,7 +218,6 @@ def mmss(seconds: float) -> str:
 #: FINAL starts with the ``EVALUATION`` one, or its own.
 _BANNER = re.compile(r"─ ([A-Z][A-Z0-9_]+): (\S*)")
 _DONE = "Pipeline complete!"
-_STATUS_MARK = {"done": "✅", "running": "🔄", "pending": "⚪"}
 
 
 def _steps(run_dir: Path, blocks) -> list[str] | None:
@@ -419,15 +418,14 @@ def progress_bar(done: float) -> str:
 
 
 def block_progress(run_dir: Path, log: str, name: str, blocks) -> str:
-    """The step table as Markdown: a progress line, then one row per step."""
+    """The run's steps as HTML: how many are done, then a chip per step (``.steps``);
+    empty before they are known."""
     steps = _steps(run_dir, blocks)
     if steps is None:
-        return f"**{name}** · starting…"
-    complete = _DONE in log
-    index = len(steps) if complete else steps.index(_running_step(log, steps) or steps[0])
-    lines = [f"**{name}** · {index}/{len(steps)} steps"]
-    for i, name in enumerate(steps):
-        status = "done" if i < index else "running" if i == index else "pending"
-        label = f"**`{name}`**" if status == "running" else f"`{name}`"
-        lines.append(f"{_STATUS_MARK[status]}&nbsp; {label}")
-    return "  \n".join(lines)
+        return ""
+    index = len(steps) if _DONE in log else steps.index(_running_step(log, steps) or steps[0])
+    chips = "".join(
+        f'<span class="{"done" if i < index else "running" if i == index else "pending"}">'
+        f'{html.escape(step.replace("_", " "))}</span>' for i, step in enumerate(steps))
+    return (f'<div class="steps"><b>{html.escape(name)} · {index}/{len(steps)} steps</b>'
+            f'{chips}</div>')

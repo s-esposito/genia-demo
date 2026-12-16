@@ -4,7 +4,7 @@
 """The demo app: pick or upload a scene, mask its objects with SAM3, reconstruct it.
 
     python demo/app.py                    # http://127.0.0.1:7860
-    python demo/app.py --dev              # also the step table, the log, the Low-VRAM menu,
+    python demo/app.py --dev              # also the steps, the log, the Low-VRAM menu,
                                           # extra overrides and the method's DEV_MODES
     python demo/app.py --share            # also a public Gradio link
     python demo/app.py --work-dir DIR     # sessions and recordings (default: results/demo_app)
@@ -240,11 +240,58 @@ _CSS = f"""
 .gradio-container .gallery-tabs > button.gallery-tab.primary {{
   color: var(--color-accent) !important; border-bottom-color: var(--color-accent) !important; }}
 .gradio-container .gallery-tabs > button.gallery-tab:disabled {{ opacity: .45; }}
-/* On a phone the gallery's title takes its own line, the tabs one line under it. */
+/* The folders the scenes come from (--dev), a segmented control at the end of that line, no
+   taller than its tabs. */
+.gradio-container .gallery-tabs > .scene-source {{ margin-left: auto; max-width: 100%; }}
+.gradio-container .scene-source .segmented .wrap {{ height: auto; }}
+.gradio-container .scene-source .segmented label {{ height: 22px; padding: 0 11px;
+  font-size: 12px; }}
+/* On a phone the gallery's title takes its own line, the tabs one line under it, the
+   sources the next. */
 @media (max-width: 520px) {{
   div.gallery-tabs.gallery-tabs > div:first-child {{ flex-basis: 100% !important;
     width: 100% !important; }}
+  div.gallery-tabs.gallery-tabs > .scene-source {{ margin: 6px 0 2px; }}
+  div.gallery-tabs.gallery-tabs > .scene-source .segmented label {{ padding: 0 8px; }}
 }}
+/* Under the 3D view (--dev): its two switches, then one panel with the run's steps and log,
+   the log a line high until there is one. */
+.gradio-container .view-toggles {{ flex-wrap: wrap; gap: 4px 20px; padding: 0 2px; }}
+.gradio-container .view-toggles > * {{ flex: 0 0 auto !important; min-width: 0 !important;
+  width: auto !important; margin: 0 !important; }}
+.gradio-container .view-toggles label span {{ font-size: 12px; color: var(--body-text-color-subdued); }}
+.gradio-container .run-details {{ padding: 12px 14px 14px; gap: 12px; border-radius: 12px;
+  border: 1px solid var(--block-border-color); background: var(--block-background-fill);
+  box-shadow: var(--glass-shadow); }}
+.gradio-container .run-steps:not(:has(.steps)) {{ display: none; }}
+.steps {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }}
+.steps > b {{ margin-right: 4px; font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; }}
+.steps > span {{ display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
+  border-radius: 99em; border: 1px solid var(--block-border-color);
+  color: var(--body-text-color); }}
+.steps > span::before {{ content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--color-accent); }}
+.steps > .running {{ border-color: var(--color-accent); font-weight: 600;
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--block-background-fill)); }}
+.steps > .pending {{ color: var(--body-text-color-subdued); }}
+.steps > .pending::before {{ background: none;
+  box-shadow: inset 0 0 0 1px var(--body-text-color-subdued); }}
+.gradio-container .block.run-log {{ padding: 0; border: 0 !important; background: none;
+  box-shadow: none !important; border-radius: 0 !important; overflow: visible !important; }}
+.gradio-container .run-details .form {{ border-radius: 0; overflow: visible !important; }}
+.gradio-container .run-log .icon-button-wrapper {{ top: -5px; right: 0; border: 0;
+  background: none; box-shadow: none; }}
+.gradio-container .run-log [data-testid="block-info"] {{ margin-bottom: 6px; font-size: 11px;
+  font-weight: 600; letter-spacing: .7px; text-transform: uppercase;
+  color: var(--body-text-color-subdued); }}
+.gradio-container .run-log textarea {{ padding: 10px 12px; border-radius: 8px;
+  background: var(--demo-surface) !important;
+  font: 11px/1.55 var(--font-mono); white-space: pre; overflow: auto !important;
+  scrollbar-width: thin; resize: none; color: var(--body-text-color);
+  -webkit-text-fill-color: currentColor; }}
+.gradio-container .run-log textarea:placeholder-shown {{ height: 38px !important;
+  min-height: 0; overflow: hidden !important; }}
 /* A long run's note under Reconstruct. */
 .long-note, .long-note p, .upload-note, .upload-note p {{ font-size: 12px;
   color: var(--body-text-color-subdued); }}
@@ -284,31 +331,31 @@ _CSS = f"""
   font-weight: 500; }}
 .gradio-container button.seg-quiet:hover {{
   background: var(--background-fill-secondary) !important; }}
-.gradio-container .seg-mode .wrap, .gradio-container .seg-chips .wrap {{ display: flex;
+.gradio-container .segmented .wrap, .gradio-container .seg-chips .wrap {{ display: flex;
   flex-wrap: wrap; align-items: center; }}
-.gradio-container .seg-mode .wrap {{ gap: 2px; padding: 2px; height: 34px;
+.gradio-container .segmented .wrap {{ gap: 2px; padding: 2px; height: 34px;
   box-sizing: border-box; border-radius: 99em; background: var(--block-background-fill);
   border: 1px solid var(--block-border-color); }}
 .gradio-container .seg-chips .wrap {{ gap: 6px; padding: 2px; }}   /* a selected chip's ring */
-.gradio-container .seg-mode label, .gradio-container .seg-chips label {{ display: inline-flex;
+.gradio-container .segmented label, .gradio-container .seg-chips label {{ display: inline-flex;
   align-items: center; gap: 7px; margin: 0; padding: 0 14px; border-radius: 99em;
   cursor: pointer; font-size: 13px; font-weight: 500; box-shadow: none !important;
   color: var(--body-text-color); flex: 0 0 auto !important; width: auto !important;
   min-width: 0 !important; justify-content: flex-start !important; }}
-.gradio-container .seg-mode label span, .gradio-container .seg-chips label span {{
+.gradio-container .segmented label span, .gradio-container .seg-chips label span {{
   margin: 0 !important; }}
-.gradio-container .seg-mode label {{ height: 28px; border: 0 !important;
+.gradio-container .segmented label {{ height: 28px; border: 0 !important;
   background: transparent !important; }}
 .gradio-container .seg-chips label {{ height: 34px; box-sizing: border-box;
   border: 1px solid var(--block-border-color) !important;
   background: var(--block-background-fill) !important; }}
-.gradio-container .seg-mode label.selected, .gradio-container .seg-chips label.selected {{
+.gradio-container .segmented label.selected, .gradio-container .seg-chips label.selected {{
   background: color-mix(in srgb, var(--color-accent) 14%, var(--block-background-fill))
     !important; color: var(--body-text-color); font-weight: 600; }}
 .gradio-container .seg-chips label.selected {{ border-color: var(--color-accent) !important; }}
 /* The radio itself takes no room (the label stays its click target): Gradio's own rule would
    keep it in the flow, a gap before each label's text. */
-.gradio-container .seg-mode label input, .gradio-container .seg-chips label input {{
+.gradio-container .segmented label input, .gradio-container .seg-chips label input {{
   position: absolute !important; opacity: 0; width: 0 !important; height: 0 !important;
   margin: 0 !important; pointer-events: none; }}
 /* Each mark as the image draws it: Add a filled green dot, Carve a red ring; each object chip
@@ -1376,7 +1423,7 @@ def new_runner(roomy: bool, in_process: bool = False):
 
 def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                show_intermediate: bool = False) -> gr.Blocks:
-    """``dev`` adds the step table and the log (and toggles to hide them), the Low-VRAM menu
+    """``dev`` adds the steps and the log (and toggles to hide them), the Low-VRAM menu
     (without it, Auto) and the extra-overrides box;
     ``in_process`` runs the method in this process (ZeroGPU), not in a worker process.
     ``method.DEV_MODES`` are offered with ``dev``. ``show_intermediate``: the "Show
@@ -1887,7 +1934,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     def stream(run_dir, source, returncode, abandon, done_status=None, intermediate=True,
                objects=0):
         """Follow one run in ``run_dir``: ``source``'s raw output (or ``source(run_dir)``'s,
-        a replay writing the run dir itself) into ``[log, status, table, files, viewer,
+        a replay writing the run dir itself) into ``[log, status, steps, files, viewer,
         task bars]``, once a second. ``abandon`` ends the run if the page goes away;
         ``done_status`` replaces the status line once it ended successfully; ``objects``,
         the scene's count, measures a block that works object by object."""
@@ -2009,7 +2056,15 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             return
         yield gr.update(value="Sent, thank you"), "The authors have the log and settings."
 
-    def mode_panel(mode, visible):
+    def source_picker(mode, visible):
+        """Where ``mode``'s scenes come from, the host's ``DEV_SOURCES`` beside the examples."""
+        sources = _sources(mode) if dev else {}
+        with gr.Column(elem_id=f"source-{mode}", elem_classes=["scene-source", *gc.off(visible)]):
+            return gr.Radio([_EXAMPLES, *sources], value=_EXAMPLES, label="Scenes from",
+                            show_label=False, container=False, visible=bool(sources),
+                            elem_classes=["segmented"])
+
+    def mode_panel(mode, source, visible):
         staged = scenes(mode)
         first = staged[0] if staged else None
         init_gallery, init_status = describe(mode, first)
@@ -2020,9 +2075,6 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 # Whether "Add your own" is open, in the selected scene's place (a hidden box,
                 # not a State: the browser swaps the two, toggle_js).
                 add_open = gr.Checkbox(not staged, visible="hidden")
-                sources = _sources(mode) if dev else {}
-                source = gr.Radio([_EXAMPLES, *sources], value=_EXAMPLES, label="Scenes from",
-                                  visible=bool(sources))
 
                 @gr.render(inputs=[scene_list, selected, add_open, source])
                 def _grid(names, current, adding, source):
@@ -2125,19 +2177,24 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             report_note = gr.Markdown(_REPORT_NOTE, visible="hidden",
                                                       elem_classes=["report-note"])
                         tasks_view = gr.HTML("", visible="hidden", padding=False)
-                        with gr.Row(visible=dev):
-                            toggle = gr.Checkbox(label="Show run details", value=dev,
-                                                 container=False, elem_classes=["bare-toggle"])
-                            viewer_ui = gr.Checkbox(label="Show 3D controls", value=gv.ui_default(),
+                        files = gr.HTML(visible="hidden", padding=False)
+                        with gr.Row(visible=dev, elem_classes=["view-toggles"]):
+                            viewer_ui = gr.Checkbox(label="3D controls", value=gv.ui_default(),
                                                     container=False, elem_classes=["bare-toggle"])
                             viewer_ui.change(None, inputs=viewer_ui, js=gv.UI_TOGGLE_JS)
-                        table = gr.Markdown(visible=dev)
-                        files = gr.HTML(visible="hidden", padding=False)
-                        log = gr.Textbox(label="Log", lines=20, max_lines=20, autoscroll=True,
-                                         visible=dev)
-                        toggle.change(lambda show: (gr.update(visible=show),) * 2,
-                                      inputs=toggle, outputs=[table, log])
-                run_outputs = [log, run_status, table, files, viewer, tasks_view]
+                            details = gr.Checkbox(label="Run details", value=dev,
+                                                  container=False, elem_classes=["bare-toggle"])
+                            details.change(None, inputs=details,
+                                           js=gc.toggle_js([f"details-{mode}"]))
+                        with gr.Column(elem_id=f"details-{mode}",
+                                       elem_classes=["run-details", *gc.off(dev)]):
+                            steps = gr.HTML("", visible=dev, padding=False,
+                                            elem_classes=["run-steps"])
+                            log = gr.Textbox(label="Log", lines=18, max_lines=18, autoscroll=True,
+                                             visible=dev, interactive=False, buttons=["copy"],
+                                             placeholder="What the run prints shows here.",
+                                             elem_classes=["run-log"])
+                run_outputs = [log, run_status, steps, files, viewer, tasks_view]
 
             # "Add your own", opened by its card among the examples, in the selected scene's
             # place: what to upload and name beside a large view of SAM3's masks.
@@ -2188,7 +2245,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                         padding=False, elem_classes=["seg-or-wrap"])
                                 point_kind = gr.Radio(
                                     [("Add", "add"), ("Carve", "carve")], value="add",
-                                    show_label=False, container=False, elem_classes=["seg-mode"])
+                                    show_label=False, container=False,
+                                    elem_classes=["segmented", "seg-mode"])
                                 undo_btn = gr.Button("↶ Undo", size="sm",
                                                      elem_classes=["seg-quiet"])
                                 clear_btn = gr.Button("Clear clicks", size="sm",
@@ -2401,19 +2459,23 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     None, js=gc.THEME_TOGGLE_JS)
         if gpu := gpu_error():
             gr.Markdown(f"> ⚠️ **{gpu}**")
-        with gr.Row(elem_classes=["gallery-tabs"]):   # the title, then the modes as its tabs
+        # The title, then the modes as its tabs, then the mode's sources.
+        with gr.Row(elem_classes=["gallery-tabs"]):
             gr.HTML('<div class="section-title first">Scene gallery</div>', padding=False)
             buttons = [gr.Button(label, size="sm", elem_classes=["gallery-tab"],
                                  variant="primary" if mode == first_mode else "secondary")
                        for mode, label in modes.items()]
-        built = [mode_panel(mode, mode == first_mode) for mode in modes]
+            sources = [source_picker(mode, mode == first_mode) for mode in modes]
+        built = [mode_panel(mode, source, mode == first_mode)
+                 for mode, source in zip(modes, sources, strict=True)]
 
         def switch(target):
             return [gr.update(variant="primary" if m == target else "secondary") for m in modes]
 
         for mode, button in zip(modes, buttons, strict=True):
-            button.click(None, js=gc.toggle_js([f"panel-{mode}"],
-                                               [f"panel-{m}" for m in modes if m != mode]))
+            button.click(None, js=gc.toggle_js(
+                [f"panel-{mode}", f"source-{mode}"],
+                [f"{part}-{m}" for m in modes if m != mode for part in ("panel", "source")]))
             button.click(functools.partial(switch, mode), outputs=buttons, queue=False)
         for w in built:
             gc.wire_run(**w, halt=halt, start=arm, lock=buttons)
@@ -2427,7 +2489,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work-dir", default=str(method.ROOT / "results" / "demo_app"))
     parser.add_argument("--dev", action="store_true",
-                        help="also show the step table, the log, the Low-VRAM menu and the "
+                        help="also show the steps, the log, the Low-VRAM menu and the "
                              "extra-overrides box, and offer the method's DEV_MODES")
     # Left to Gradio when not given: it reads GRADIO_SERVER_NAME / GRADIO_SERVER_PORT, else
     # 127.0.0.1:7860 — so a container sets its address (0.0.0.0) in its environment.

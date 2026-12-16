@@ -38,7 +38,7 @@ from pathlib import Path
 INDEX = "index.json"
 
 #: What the app reads from a run dir (``fnmatch`` patterns on its relative paths, ``*``
-#: crossing ``/``): the step table's config, the 3D view's sources, the downloads. A live run
+#: crossing ``/``): the steps' config, the 3D view's sources, the downloads. A live run
 #: writes no more (``method.RUN_ARGS``); ``trim`` brings an older recording down to it.
 KEEP = (
     "config.yaml",
