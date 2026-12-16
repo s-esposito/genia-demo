@@ -185,8 +185,41 @@ _CSS = f"""
   max-height: {(_SELECTED_MAX_PX - 12) // 3}px; }}
 .scene-tiles .grid-container:has(> :nth-child(10)) img {{
   max-height: {(_SELECTED_MAX_PX - 18) // 4}px; }}
-/* The enlarged view: room for the image over its strip of thumbnails. */
-.scene-tiles:has(.preview) {{ min-height: 440px; }}
+.gradio-container .scene-tiles .grid-container .thumbnail-item {{ cursor: zoom-in;
+  transition: box-shadow .15s ease; }}
+.gradio-container .scene-tiles .grid-container .thumbnail-item:hover {{
+  box-shadow: 0 0 0 2px var(--color-accent) !important; }}
+/* A clicked view enlarged over the dimmed page, the tiles left as they are: Gradio's preview,
+   lifted out of the panel (its keys and the click outside: LIGHTBOX_JS). */
+.gradio-container .scene-tiles .preview {{ position: fixed; inset: 0; z-index: 1000;
+  width: auto; height: auto; padding: 56px 24px 20px; gap: 12px; cursor: zoom-out;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  border-radius: 0; background: rgba(0, 0, 0, .72); backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px); }}
+.gradio-container .scene-tiles .preview::before,   /* Gradio's own wash */
+.gradio-container .scene-tiles .preview::after {{ content: none !important; }}
+.gradio-container .scene-tiles .preview .media-button {{ flex: 0 1 auto; min-height: 0;
+  width: auto; height: auto !important; max-width: 100%; display: flex; cursor: default; }}
+.gradio-container .scene-tiles .preview .media-button img {{ width: auto; height: auto;
+  min-width: min(60vw, 560px); max-width: min(100%, 1100px); max-height: calc(100vh - 190px);
+  object-fit: contain; border-radius: 12px; }}
+.gradio-container .scene-tiles .preview .caption {{ flex: none; padding: 2px 12px;
+  border-radius: 99em; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px;
+  font-weight: 600; font-variant-numeric: tabular-nums; }}
+.gradio-container .scene-tiles .preview .thumbnails {{ position: static; flex: none;
+  width: auto; max-width: 100%; height: auto; padding: 4px; gap: 8px; cursor: default; }}
+.gradio-container .scene-tiles .preview .thumbnail-small {{ width: 52px; height: 52px;
+  border: 0; border-radius: 8px; opacity: .6; overflow: hidden; }}
+.gradio-container .scene-tiles .preview .thumbnail-small:hover {{ opacity: 1; }}
+.gradio-container .scene-tiles .preview .thumbnail-small.selected {{ opacity: 1;
+  box-shadow: 0 0 0 2px var(--color-accent) !important; }}
+.gradio-container .scene-tiles .preview:not(:has(.thumbnail-small + .thumbnail-small))
+  :is(.thumbnails, .caption) {{ display: none; }}   /* a single image */
+.gradio-container .scene-tiles .preview .icon-button-wrapper {{ position: absolute; top: 14px;
+  right: 16px; padding: 2px; gap: 2px; border: 1px solid var(--block-border-color);
+  border-radius: 99em; background: var(--background-fill-primary); box-shadow: none; }}
+.gradio-container .scene-tiles .preview .icon-button-wrapper button {{ width: 28px;
+  height: 28px; border-radius: 99em; }}
 .scene-tiles .grid-container .caption-label {{ position: absolute; top: 4px; left: 4px;
   right: auto; bottom: auto;
   max-width: calc(100% - 8px); padding: 1px 6px; border: 0; border-radius: 99em;
@@ -2110,7 +2143,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         gallery = gr.Gallery(
                             show_label=False, value=init_gallery,
                             columns=_GRID_COLS, object_fit="contain", allow_preview=True,
-                            buttons=["download", "fullscreen"], elem_classes=["scene-tiles"])
+                            buttons=["download"], elem_classes=["scene-tiles"])
                         status = gr.Markdown(init_status, elem_classes=["scene-summary"])
                         run_btn, stop_btn = gc.run_stop_buttons("Reconstruct")
                         # "hidden" (not False) on dynamically-toggled components: Gradio 6 leaves
@@ -2511,7 +2544,7 @@ def main():
         default_concurrency_limit=None).launch(
         server_name=args.host, server_port=args.port, share=args.share,
         theme=gc.theme(), css=_CSS + getattr(method, "BRAND_CSS", ""),
-        js=gc.THEME_LOAD_JS if getattr(method, "THEME_BUTTON", False) else None,
+        js=gc.LIGHTBOX_JS + (gc.THEME_LOAD_JS if getattr(method, "THEME_BUTTON", False) else ""),
         allowed_paths=[str(work_dir), str(gv.VIEWER_PAGE.parent), gv.bundle_root()])
 
 

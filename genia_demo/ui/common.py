@@ -101,6 +101,25 @@ THEME_TOGGLE_JS = """() => {
 #: Executed directly as a ``<script>`` body by Gradio 6's ``launch(js=...)``.
 THEME_LOAD_JS = """if (new URL(location.href).searchParams.get("extra_dark") === "1")
   document.body.classList.add("dark", "extra-dark");"""
+#: The selected scene's enlarged view (``.scene-tiles .preview``): a click outside the image or
+#: Esc closes it, the arrow keys change the view. Ahead of Gradio's own keys, which work only
+#: while the preview has the focus. A script body, as :data:`THEME_LOAD_JS`.
+LIGHTBOX_JS = """
+const lightbox = () => [...document.querySelectorAll(".scene-tiles .preview")]
+  .find((e) => e.getClientRects().length);
+const closeLightbox = (box) => box.querySelector("button[aria-label=Close]").click();
+document.addEventListener("click", (e) => {
+  if (e.target.matches?.(".scene-tiles .preview")) closeLightbox(e.target);
+});
+document.addEventListener("keydown", (e) => {
+  const box = lightbox(), step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!box || !(step || e.key === "Escape")) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!step) return closeLightbox(box);
+  const views = [...box.querySelectorAll(".thumbnail-small")];
+  views[views.findIndex((v) => v.classList.contains("selected")) + step]?.click();
+}, true);
+"""
 
 
 #: Icons of the header's links, 16 px, in the text's colour: a globe (any page) and GitHub's
