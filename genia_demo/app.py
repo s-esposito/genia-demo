@@ -56,6 +56,7 @@ import shutil
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import gradio as gr
@@ -538,9 +539,13 @@ def _columns(n: int) -> int:
 
 
 def _preview(rgb_path: Path, mask_path: Path, shown_px: int):
-    """``(overlay, ids)``: the RGB outlined in its instances' palette colours, and the ids."""
-    rgb_im = _fit(Image.open(rgb_path).convert("RGB"))
-    mask_im = _fit(Image.open(mask_path), rgb_im.size, Image.NEAREST)
+    """``(overlay, ids)``: the RGB outlined in its instances' palette colours, and the ids.
+    ``mask_path`` is ``rgb_path`` where the mask is the image's alpha: one object."""
+    rgb_im = Image.open(rgb_path)
+    mask_im = (rgb_im.getchannel("A").point(lambda a: int(a > 127)) if mask_path == rgb_path
+               else Image.open(mask_path))
+    rgb_im = _fit(rgb_im.convert("RGB"))
+    mask_im = _fit(mask_im, rgb_im.size, Image.NEAREST)
     rgb = np.array(rgb_im, dtype=np.float32)
     ids = np.array(mask_im)
     colours = np.zeros((256, 3), np.uint8)
@@ -1127,9 +1132,28 @@ def stage(root, setting, scene, views, masks, classes):
     return scene_dir
 
 
+#: The name of the host's examples (and the visitor's uploads) among the scene sources.
+_EXAMPLES = "Examples"
+
+
+def _sources(mode: str) -> dict:
+    """``{label: folder}``: the host's other scene folders (``DEV_SOURCES``), with ``--dev``."""
+    return {label: Path(d) for label, d in getattr(method, "DEV_SOURCES", {}).get(mode, {}).items()}
+
+
+def _source(mode: str, scene_dir) -> str | None:
+    """The label of the ``_sources`` folder ``scene_dir`` is in; None for an example or upload."""
+    return next((label for label, d in _sources(mode).items() if d == Path(scene_dir).parent), None)
+
+
 def _scene_pairs(mode: str, scene_dir: Path):
-    """``([(rgb, mask), …], classes_json)`` of a staged scene (bundled or uploaded)."""
+    """``([(rgb, mask), …], classes_json)`` of a scene: a staged one (bundled or uploaded), or
+    one of the host's ``_sources``, laid out as the host says. A mask that is the image itself
+    is its alpha."""
     scene_dir = Path(scene_dir)
+    if source := _source(mode, scene_dir):
+        pairs, classes = method.source_files(source, scene_dir.name)
+        return pairs[:1] if mode == "image" else pairs, classes
     if mode == "image":
         rgb = next((f for f in sorted(scene_dir.iterdir()) if f.suffix.lower() in _IMAGE_EXTS
                     and not f.stem.endswith("_mask")), None) if scene_dir.is_dir() else None
@@ -1159,6 +1183,15 @@ def recorded_ticks(mode: str) -> list[bool]:
     names in ``RECORDED_OPTIONS``."""
     ticked = getattr(method, "RECORDED_OPTIONS", ())
     return [label in ticked for label, *_ in method.options(mode)]
+
+
+def offered_names(mode: str, scene_dir, menu) -> list[str]:
+    """The choices of ``menu`` (one of ``method.choices(mode)``) the scene has: all, but for
+    those the host's ``offered`` refuses it."""
+    label, _, names = menu
+    offered = getattr(method, "offered", lambda *_: True)
+    source = scene_dir and _source(mode, scene_dir)
+    return [name for name in names if offered(label, name, source)]
 
 
 def default_picks(mode: str) -> list[str]:
@@ -1244,15 +1277,26 @@ def _title(scene: str) -> str:
 
 
 def _chips(ids, names) -> str:
-    """The objects, each a chip of its mask outline's colour and its name."""
+    """The objects, each a chip of its mask outline's colour and its name (``names``: the
+    class index, an id's entry its name or ``{"class": name}``)."""
     colours = np.array(palette(), np.uint8).reshape(-1, 3)
+
+    def name(i):
+        entry = names.get(str(i), i)
+        return entry.get("class", i) if isinstance(entry, dict) else entry
+
     return "".join(
         f'<span class="chip"><i style="background:rgb({",".join(map(str, colours[i]))})"></i>'
-        f'{html.escape(str(names.get(str(i), {}).get("class", i)))}</span>' for i in sorted(ids))
+        f'{html.escape(str(name(i)))}</span>' for i in sorted(ids))
+
+
+#: A scene's views shown at most, evenly spaced: a host's scene may have hundreds.
+_MAX_SHOWN = 12
 
 
 def describe(mode: str, scene_dir):
-    """``(gallery, summary)`` for a staged scene: its views outlined by their masks."""
+    """``(gallery, summary)`` for a scene: its views outlined by their masks, ``_MAX_SHOWN``
+    of them at most."""
     if not scene_dir:
         return [], ""
     scene = Path(scene_dir).name
@@ -1262,15 +1306,19 @@ def describe(mode: str, scene_dir):
     if missing := [m for _, m in pairs if not m.is_file()]:
         return [], f"Error: `{scene}` has no mask for {missing[0].name}."
     gallery, ids = [], set()
-    shown_px = max(_PANEL_PX // _columns(len(pairs)), _OUTLINE_MIN_SHOWN_PX)
-    for i, (rgb, mask) in enumerate(pairs):
-        overlay, view_ids = _preview(rgb, mask, shown_px)
+    picked = (range(len(pairs)) if len(pairs) <= _MAX_SHOWN or not _source(mode, scene_dir)
+              else np.linspace(0, len(pairs) - 1, _MAX_SHOWN).round().astype(int).tolist())
+    shown_px = max(_PANEL_PX // _columns(len(picked)), _OUTLINE_MIN_SHOWN_PX)
+    with ThreadPoolExecutor() as pool:   # reading full-resolution images is most of the time
+        previews = list(pool.map(lambda i: _preview(*pairs[i], shown_px), picked))
+    for i, (overlay, view_ids) in zip(picked, previews, strict=True):
         gallery.append((overlay, f"{_view_noun(mode)} {i}"))
         ids |= view_ids
     if not ids:
         return gallery, f"Error: `{scene}` has empty masks: nothing to reconstruct."
     names = json.loads(index_path.read_text()) if index_path.is_file() else {}
-    counts = f"{_count(len(pairs), _view_noun(mode))} · {_count(len(ids), 'object')}"
+    some = f" ({len(picked)} shown)" if len(picked) < len(pairs) else ""
+    counts = f"{_count(len(pairs), _view_noun(mode))}{some} · {_count(len(ids), 'object')}"
     return gallery, (f'<div class="summary"><b>{html.escape(_title(scene))}</b>'
                      f'<span>{counts}</span>{_chips(ids, names)}</div>')
 
@@ -1379,30 +1427,33 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             raise gr.Error("This page has no session: reload it.")
         return session_root / session
 
-    def scenes(mode):
-        """The bundled scenes, as scene-dir paths (a session adds its uploads to its own list)."""
-        d = DATA / mode
+    def scenes(mode, source=_EXAMPLES):
+        """The bundled scenes, as scene-dir paths (a session adds its uploads to its own list),
+        or those of another of the host's sources."""
+        d = DATA / mode if source == _EXAMPLES else _sources(mode)[source]
         return [str(p) for p in sorted(d.iterdir()) if p.is_dir()] if d.is_dir() else []
 
     def scene_cards(mode, names):
-        cards = []
-        for scene_dir in names:
+        def card(scene_dir):
             pairs, _ = _scene_pairs(mode, scene_dir)
             if not pairs:
-                continue
+                return None
             rgb = pairs[0][0]
             # An upload's thumbnail stays in its session (<session>/data/<mode>/<scene>).
-            bundled = Path(scene_dir).parent == DATA / mode
-            root = thumb_root if bundled else Path(scene_dir).parents[2] / "thumbs"
-            thumb = root / mode / f"{Path(scene_dir).name}.png"
+            folder = Path(scene_dir).parent
+            ours = folder == DATA / mode or _source(mode, scene_dir)
+            root = thumb_root if ours else folder.parents[1] / "thumbs"
+            thumb = root / folder.name / f"{Path(scene_dir).name}.png"
             if not thumb.is_file() or thumb.stat().st_mtime < rgb.stat().st_mtime:
                 thumb.parent.mkdir(parents=True, exist_ok=True)
                 _fit(Image.open(rgb).convert("RGB"), max_side=_THUMB_MAX).save(thumb)
             with Image.open(thumb) as im:
                 width = round(_CARD_PX * im.width / im.height)
-            cards.append({"dir": scene_dir, "name": Path(scene_dir).name, "thumb": str(thumb),
-                          "width": width, "views": len(pairs)})
-        return cards
+            return {"dir": scene_dir, "name": Path(scene_dir).name, "thumb": str(thumb),
+                    "width": width, "views": len(pairs)}
+
+        with ThreadPoolExecutor() as pool:   # a dataset's first thumbnails: large images to read
+            return [c for c in pool.map(card, names) if c]
 
     # The GPU's work takes turns: live runs (``run_slots``: as many at once as the runner
     # can, several on ZeroGPU, where each gets a GPU of its own) and SAM3 segmentations
@@ -1608,17 +1659,21 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
     def select_scene(mode, scene_dir):
         return scene_dir, *describe(mode, scene_dir)
 
-    def scene_settings(mode, scene_dir):
+    def scene_settings(mode, scene_dir, *picked):
         """The settings a newly selected scene starts with: a recorded example, those of its
-        recording; anything else keeps the visitor's, but for the boxes the recordings tick
-        (back to the method's default)."""
+        recording; anything else keeps the visitor's (``picked``: the menus), but for the boxes
+        the recordings tick and a choice this scene does not have (back to the method's
+        default, or the first it has). Each menu lists the choices the scene has."""
         ticks, picks = recorded_ticks(mode), default_picks(mode)
+        names = [offered_names(mode, scene_dir, menu) for menu in method.choices(mode)]
         if recorded(mode, scene_dir):
             return [*(gr.update(value=on) for on in ticks),
-                    *(gr.update(value=pick) for pick in picks)]
+                    *(gr.update(choices=n, value=pick)
+                      for n, pick in zip(names, picks, strict=True))]
         return [*(gr.update(value=default) if on else gr.skip()
                   for on, default in zip(ticks, default_ticks(mode), strict=True)),
-                *(gr.skip() for _ in picks)]
+                *(gr.update(choices=n, value=next(v for v in (now, pick, n[0]) if v in n))
+                  for n, now, pick in zip(names, picked, picks, strict=True))]
 
     def play_box(mode, scene_dir, wanted, extra, *controls):
         """"Play recorded runs": grayed out (and unticked) unless there is a recording to
@@ -1738,6 +1793,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                     mode, scene_dir.parents[1], scene_dir.name,
                     {"auto": auto_low_vram, "on": True, "off": False}[low_vram],
                     [*settings_args(mode, ticked, picked),
+                     *(["--source", source] if (source := _source(mode, scene_dir)) else []),
                      *method.RUN_ARGS, *runner.warm, f"output.output_dir={run_dir}",
                      # no previews to show: none written either (they cost run time)
                      *([] if intermediate else ["output.save_previews=false"]),
@@ -1964,15 +2020,22 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                 # Whether "Add your own" is open, in the selected scene's place (a hidden box,
                 # not a State: the browser swaps the two, toggle_js).
                 add_open = gr.Checkbox(not staged, visible="hidden")
+                sources = _sources(mode) if dev else {}
+                source = gr.Radio([_EXAMPLES, *sources], value=_EXAMPLES, label="Scenes from",
+                                  visible=bool(sources))
 
-                @gr.render(inputs=[scene_list, selected, add_open])
-                def _grid(names, current, adding):
+                @gr.render(inputs=[scene_list, selected, add_open, source])
+                def _grid(names, current, adding, source):
+                    if source != _EXAMPLES:
+                        names = scenes(mode, source)
                     with gr.Row(elem_classes=["scene-row"]):
-                        with gr.Column(scale=0, min_width=_CARD_PX, elem_classes=["scene-cell"]):
-                            add_card = gr.Button("+ Add your own", elem_classes=[
-                                "add-card", *(["selected"] if adding else [])])
-                        add_card.click(lambda shown: not shown, inputs=add_open,
-                                       outputs=add_open)
+                        if source == _EXAMPLES:   # an upload joins the examples
+                            with gr.Column(scale=0, min_width=_CARD_PX,
+                                           elem_classes=["scene-cell"]):
+                                add_card = gr.Button("+ Add your own", elem_classes=[
+                                    "add-card", *(["selected"] if adding else [])])
+                            add_card.click(lambda shown: not shown, inputs=add_open,
+                                           outputs=add_open)
                         for card in scene_cards(mode, names):   # none is selected while adding
                             picked = ["selected"] if card["dir"] == current and not adding else []
                             with gr.Column(scale=0, min_width=card["width"],
@@ -2021,11 +2084,12 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                                                 visible=_shown(shown is None or label in shown))
 
                                 def dropdowns():
-                                    for i, (label, info, names) in enumerate(menus):
+                                    for i, menu in enumerate(menus):
+                                        label, info, names = menu
                                         if (label in advanced) == under_advanced:
                                             choices[i] = gr.Dropdown(
-                                                list(names), value=next(iter(names)),
-                                                label=label, info=info,
+                                                offered_names(mode, first, menu),
+                                                value=next(iter(names)), label=label, info=info,
                                                 visible=_shown(shown is None or label in shown))
 
                                 for make in ((dropdowns, boxes)
@@ -2270,6 +2334,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                         **edit).then(**targets).then(**pending)
 
         back_btn.click(lambda: False, outputs=add_open)
+        source.input(lambda: False, outputs=add_open)
         add_open.change(None, inputs=add_open, js=gc.toggle_js([f"add-{mode}"], [f"scene-{mode}"]))
         has_frames.change(None, inputs=has_frames, js=gc.toggle_js([f"masks-{mode}"]))
 
@@ -2277,24 +2342,28 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             """Once added: close the panel and empty it, so the new scene, selected above, is
             what shows."""
             if not ok:
-                return (gr.skip(),) * 6
-            return False, None, "", [], None, None
+                return (gr.skip(),) * 7
+            return False, _EXAMPLES, None, "", [], None, None
 
         prep_btn.click(_with_session(prepare, mode),
                        inputs=[upload, classes, pts_state, scene_list],
                        outputs=[selected, scene_list, gallery, status, added,
                                 add_note]).success(
-            after_add, inputs=added, outputs=[add_open, upload, classes,
+            after_add, inputs=added, outputs=[add_open, source, upload, classes,
                                               pts_state, target_state, ran_state])
         # A newly selected scene sets its settings, and "Play recorded runs" follows both.
         controls = [*options, *choices]
         box = dict(fn=functools.partial(play_box, mode),
                    inputs=[selected, play_wanted, extra, *controls], outputs=play_recorded,
                    queue=False)
+        note = dict(fn=functools.partial(long_run_note, mode),
+                    inputs=[selected, play_recorded, extra, *controls], outputs=long_note,
+                    queue=False)
         play_recorded.input(lambda on: on, inputs=play_recorded, outputs=play_wanted,
                             queue=False)
-        selected.change(functools.partial(scene_settings, mode), inputs=selected,
-                        outputs=controls, queue=False).then(**box)
+        selected.change(functools.partial(scene_settings, mode), inputs=[selected, *choices],
+                        outputs=controls, queue=False).then(**box).then(**note)
+        # (in turn: a menu's old choice, sent once the scene's are listed, is refused)
         gr.on([c.change for c in (*controls, extra)], **box)
         if hasattr(method, "shown"):   # the settings the picked menus show (the method's)
             def visibility(*picked, mode=mode):
@@ -2304,10 +2373,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
             gr.on([c.change for c in choices], visibility, inputs=choices,
                   outputs=[*controls, intermediate], queue=False)
-        gr.on([selected.change, play_recorded.change, *(c.change for c in controls)],
-              functools.partial(long_run_note, mode),
-              inputs=[selected, play_recorded, extra, *controls], outputs=long_note,
-              queue=False)
+        gr.on([play_recorded.change, *(c.change for c in controls)], **note)
         # A failed run offers its report (when the host can send one): the visitor's choice.
         def offer_report(text):
             failed = report.enabled() and text.startswith("Failed")
