@@ -129,10 +129,12 @@
 
         const POLL_MS = 1500;
         const POSES_MS = 500;
-        // Labels set by genia_demo/ui/viewer.py (VOXEL_GRID_LABEL, POSE_CUBES_LABEL, and the
-        // label its _splat_sources gives FINAL's world splats): they MUST match.
+        // Labels set by genia_demo/ui/viewer.py (VOXEL_GRID_LABEL, POSE_CUBES_LABEL,
+        // INPUT_TRACKS_LABEL, and the label its _splat_sources gives FINAL's world splats):
+        // they MUST match.
         const VOXEL_GRID_LABEL = "voxel grid";
         const POSE_CUBES_LABEL = "pose cubes";
+        const INPUT_TRACKS_LABEL = "input tracks";
         const FINAL_OBJECTS_LABEL = "objects";
         // Loaded hidden: one click in the Scene list away, but not in the first view.
         const HIDDEN_LABELS = new Set(["background", POSE_CUBES_LABEL]);
@@ -144,6 +146,7 @@
         const placed = new Map();     // live-pose key (obj_i) -> that object's preview item
         let hideVoxelGrid = false;    // splats are up: each voxel grid posted from now is hidden
         let pointsHidden = false;
+        let inputTracksId = null;     // the depth model's tracks, once in the scene
         let posesUrl = null;          // the run's live_poses file, once the manifest names it
         let finished = false;         // the run is done: stop following its poses
 
@@ -156,7 +159,7 @@
             if (res.ok) {
               const data = await res.json();
               // Once splats are up, the voxel grid (a preview of the shapes) is hidden,
-              // and the depth cloud (the INPUT they were reconstructed from) too; asked
+              // and the depth cloud and tracks (the INPUT of the reconstruction) too; asked
               // once each, after which the toggles belong to whoever is looking.
               if (data.hideVoxelGrid && !hideVoxelGrid) {
                 hideVoxelGrid = true;
@@ -165,6 +168,7 @@
               if (data.hidePoints && !pointsHidden) {
                 pointsHidden = true;
                 send({ type: "configure", show: { points: false } });
+                if (inputTracksId) send({ type: "setItemVisible", id: inputTracksId, visible: false });
               }
               for (const msg of data.sources || []) {
                 if (!msg || !msg.id || posted.has(msg.id)) continue;
@@ -177,6 +181,8 @@
                   voxelGridId = msg.id;
                 } else if (msg.label === POSE_CUBES_LABEL) {
                   poseCubesId = msg.id;
+                } else if (msg.label === INPUT_TRACKS_LABEL) {
+                  inputTracksId = msg.id;
                 } else if (msg.livePose) {
                   if (previews.has(msg.label)) send({ type: "removeItem", id: previews.get(msg.label) });
                   previews.set(msg.label, msg.id);
@@ -187,7 +193,7 @@
                   placed.clear();
                 }
                 send(msg);
-                if (HIDDEN_LABELS.has(msg.label)) {
+                if (HIDDEN_LABELS.has(msg.label) || (msg.id === inputTracksId && pointsHidden)) {
                   send({ type: "setItemVisible", id: msg.id, visible: false });
                 }
                 if (msg.id === voxelGridId && hideVoxelGrid) {

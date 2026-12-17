@@ -13,7 +13,9 @@ Five stages, all discovered from the run dir rather than announced by the pipeli
   run, long before the pipeline finishes: the input cameras + the depth-unprojected
   point cloud, and, when the host writes ``object_bounds.json`` there, a ``setView`` home
   view framing the objects alone (:func:`_home_view`). Written whenever ``output.save_colmap`` is set (default true) and
-  NOT suppressed by ``output.suppress_intermediate_renders``.
+  NOT suppressed by ``output.suppress_intermediate_renders``. With a depth model that
+  tracks a clip's moving points, also ``preprocessing/tracks_3d.npz``: an item of its own,
+  hidden with the depth cloud once the splats land.
 * **voxel grid** — ``NN_{block}/voxel_grid/`` (see :func:`_voxel_grid_source`), the
   objects' occupied Stage-1 voxels as cubes, posed, written after each block that moves
   the objects; the newest replaces the previous one, so it follows the poses as they are
@@ -341,6 +343,10 @@ def _preview_splat_sources(run_dir: Path) -> list[dict]:
     return out
 
 
+#: The label the page hides once splats are up (``viewer/index.html``).
+INPUT_TRACKS_LABEL = "input tracks"
+
+
 def _tracks(final_dir: Path) -> list[tuple[Path, str]]:
     """3D point tracks, if a run exported them in the viewer's ``.npz`` format.
 
@@ -456,6 +462,10 @@ def _sources_for(run_dir: Path, complete: bool,
     pose_cubes = ([_asset_source(cubes, POSE_CUBES_LABEL)]
                   if intermediate and cubes.is_file() else [])
     tracks = [_asset_source(p, label) for p, label in _tracks(final_dir)]
+    # A tracking depth model's (the host's PREPROCESSING writes them whole, like the cubes).
+    input_tracks = Path(run_dir) / "preprocessing" / "tracks_3d.npz"
+    if input_tracks.is_file():
+        tracks.insert(0, _asset_source(input_tracks, INPUT_TRACKS_LABEL))
     return (msgs + splats + previews + voxel_grid + pose_cubes + tracks,
             bool(splats or previews))
 

@@ -45,6 +45,7 @@ KEEP = (
     "preprocessing/colmap/sparse/*.bin",   # the binary flavour the 3D view loads, not the .txt
     "preprocessing/colmap/images/*",
     "preprocessing/colmap/object_bounds.json",   # the 3D view's first framing
+    "preprocessing/tracks_3d.npz",   # the depth model's tracks of a clip, if it makes any
     "[0-9][0-9]_*/voxel_grid/*",
     "[0-9][0-9]_*/splats/*",
     "final/gaussians/world*.ply",
