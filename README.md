@@ -80,6 +80,7 @@ several methods share one Python environment. The warm worker is a child process
 | `DEV_SOURCES` | Optional. `{mode: {label: folder}}`: more folders of scenes, picked at the end of the gallery's title line with `--dev`, laid out as `source_files` says. The `image` mode shows a scene's first view. A run of one adds `--source <label>` to `run_overrides`' `args` |
 | `source_files(label, scene)` | With `DEV_SOURCES`: `([(rgb, mask), …], classes_json)` of a scene, the mask being the RGB's path where it is its alpha; `([], None)` for a folder that is no scene |
 | `offered(menu, name, source)` | Optional. Whether a menu's choice is listed for a scene of `source` (`None`: an example or upload), e.g. a dataset's ground truth |
+| `unavailable(menu, name)` | Optional. Whether a menu's choice cannot run on this machine (e.g. a model that is not installed): listed grayed out as "(not installed)", never the default, and refused by a run |
 | `CLIP_FRAMES` | Frames an uploaded video is sampled to, in `dynamic` |
 | `CLIP_FRAME_RANGE` | Optional. `(fewest, most)` frames a clip uploaded as images may have; the upload box's note says so |
 | `options(mode)` | Checkboxes: `(label, info, args if ticked, args if not)` |

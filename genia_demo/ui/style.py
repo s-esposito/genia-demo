@@ -294,6 +294,10 @@ CSS = """
 .gradio-container ul.options .item:hover, .gradio-container ul.options .item.active {
   background: $MENU_SELECTION;
 }
+/* A choice that cannot run on this machine (app.py's NOT_INSTALLED ends its label). */
+.gradio-container ul.options .item[aria-label$="(not installed)"] {
+  opacity: .45; pointer-events: none;
+}
 
 .run-status, .run-status p { text-align: center; }
 

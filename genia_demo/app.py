@@ -1274,8 +1274,34 @@ def offered_names(mode: str, scene_dir, menu) -> list[str]:
     return [name for name in names if offered(label, name, source)]
 
 
+#: What an unavailable choice's label ends with; ``style.py`` grays the options that do.
+NOT_INSTALLED = " (not installed)"
+
+
+def unavailable(label: str, name: str) -> bool:
+    """Whether the host's ``unavailable`` says this choice of the menu ``label`` cannot run
+    on this machine: listed, grayed out, and refused by a run."""
+    return getattr(method, "unavailable", lambda *_: False)(label, name)
+
+
+def labelled(menu_label: str, names) -> list[tuple[str, str]]:
+    """``names`` of a menu as its dropdown lists them: ``(shown, name)``."""
+    return [(name + NOT_INSTALLED * unavailable(menu_label, name), name) for name in names]
+
+
 def default_picks(mode: str) -> list[str]:
-    return [next(iter(names)) for _, _, names in method.choices(mode)]
+    """Each menu's first choice that can run here (its first, if none can)."""
+    return [next((name for name in names if not unavailable(label, name)), next(iter(names)))
+            for label, _, names in method.choices(mode)]
+
+
+def check_available(mode: str, picked) -> None:
+    """Raises ValueError for a shown menu set to an unavailable choice: the page does not let
+    one be clicked, the keyboard does."""
+    shown = shown_settings(mode, picked)
+    for pick, (label, *_) in zip(picked, method.choices(mode), strict=True):
+        if (shown is None or label in shown) and unavailable(label, pick):
+            raise ValueError(f"{label}: {pick} is not installed on this machine, pick another.")
 
 
 #: The box showing the blocks' previews in the 3D view: a setting ``shown`` may list, as the
@@ -1745,15 +1771,17 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
         the recordings tick and a choice this scene does not have (back to the method's
         default, or the first it has). Each menu lists the choices the scene has."""
         ticks, picks = recorded_ticks(mode), default_picks(mode)
-        names = [offered_names(mode, scene_dir, menu) for menu in method.choices(mode)]
+        menus = method.choices(mode)
+        names = [offered_names(mode, scene_dir, menu) for menu in menus]
+        listed = [labelled(label, n) for (label, *_), n in zip(menus, names, strict=True)]
         if recorded(mode, scene_dir):
             return [*(gr.update(value=on) for on in ticks),
-                    *(gr.update(choices=n, value=pick)
-                      for n, pick in zip(names, picks, strict=True))]
+                    *(gr.update(choices=shown, value=pick)
+                      for shown, pick in zip(listed, picks, strict=True))]
         return [*(gr.update(value=default) if on else gr.skip()
                   for on, default in zip(ticks, default_ticks(mode), strict=True)),
-                *(gr.update(choices=n, value=next(v for v in (now, pick, n[0]) if v in n))
-                  for n, now, pick in zip(names, picked, picks, strict=True))]
+                *(gr.update(choices=shown, value=next(v for v in (now, pick, n[0]) if v in n))
+                  for shown, n, now, pick in zip(listed, names, picked, picks, strict=True))]
 
     def play_box(mode, scene_dir, wanted, extra, *controls):
         """"Play recorded runs": grayed out (and unticked) unless there is a recording to
@@ -1869,6 +1897,7 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
             if not roomy:
                 segmenter.release()
             try:
+                check_available(mode, picked)
                 overrides, stage = method.run_overrides(
                     mode, scene_dir.parents[1], scene_dir.name,
                     {"auto": auto_low_vram, "on": True, "off": False}[low_vram],
@@ -2156,7 +2185,8 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
                             specs, menus = method.options(mode), method.choices(mode)
                             options, choices = [None] * len(specs), [None] * len(menus)
                             advanced = set(getattr(method, "ADVANCED_OPTIONS", ()))
-                            shown = shown_settings(mode, default_picks(mode))
+                            picks = default_picks(mode)
+                            shown = shown_settings(mode, picks)
 
                             def place(under_advanced: bool):
                                 """The option boxes and choice menus in (or out of) Advanced:
@@ -2170,11 +2200,11 @@ def build_demo(work_dir: Path, dev: bool = False, in_process: bool = False,
 
                                 def dropdowns():
                                     for i, menu in enumerate(menus):
-                                        label, info, names = menu
+                                        label, info, _ = menu
                                         if (label in advanced) == under_advanced:
                                             choices[i] = gr.Dropdown(
-                                                offered_names(mode, first, menu),
-                                                value=next(iter(names)), label=label, info=info,
+                                                labelled(label, offered_names(mode, first, menu)),
+                                                value=picks[i], label=label, info=info,
                                                 visible=_shown(shown is None or label in shown))
 
                                 for make in ((dropdowns, boxes)
