@@ -439,7 +439,8 @@ def _sources_for(run_dir: Path, complete: bool,
     """``(sources, has_splats)`` — every source the run has produced so far.
 
     An add-only list. Cameras + depth cloud come from ``preprocessing/``, and the
-    finished reconstruction adds only its world + background splats on top.
+    finished reconstruction adds only its world + background splats (and the completed
+    ``environment.glb``, if any) on top.
     ``final/colmap/`` is a fallback for a run whose preprocessing wrote none — its
     cameras are the same input cameras, so loading both would double the frustums.
 
@@ -461,12 +462,16 @@ def _sources_for(run_dir: Path, complete: bool,
     cubes = Path(run_dir) / "pose_cubes.glb"   # written once, atomically: no sentinel needed
     pose_cubes = ([_asset_source(cubes, POSE_CUBES_LABEL)]
                   if intermediate and cubes.is_file() else [])
+    # The room and table completed behind the objects, when the method makes it; read once finished.
+    environment = final_dir / "meshes" / "environment.glb"
+    environment = ([_asset_source(environment, "environment")]
+                   if complete and environment.is_file() else [])
     tracks = [_asset_source(p, label) for p, label in _tracks(final_dir)]
     # A tracking depth model's (the host's PREPROCESSING writes them whole, like the cubes).
     input_tracks = Path(run_dir) / "preprocessing" / "tracks_3d.npz"
     if input_tracks.is_file():
         tracks.insert(0, _asset_source(input_tracks, INPUT_TRACKS_LABEL))
-    return (msgs + splats + previews + voxel_grid + pose_cubes + tracks,
+    return (msgs + splats + previews + voxel_grid + pose_cubes + environment + tracks,
             bool(splats or previews))
 
 
