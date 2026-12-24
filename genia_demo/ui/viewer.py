@@ -35,7 +35,9 @@ Five stages, all discovered from the run dir rather than announced by the pipeli
   splats. Both are R3 world space, in the frame the preprocessing cameras are
   already in, so they land where the cameras look. ``final/colmap/`` is only
   reached for when preprocessing wrote none — its cameras are the same input
-  cameras, so loading it too would double every frustum.
+  cameras, so loading it too would double every frustum. A method whose objects are
+  meshes writes no world splats: its ``final/meshes/world.glb`` is loaded instead, and
+  counts as the splats below.
 
 The depth cloud is the *input* the splats are reconstructed from, so once they land
 it is only clutter: the manifest's ``hidePoints`` then asks the page to switch the
@@ -123,6 +125,9 @@ VOXEL_GRID_LABEL = "voxel grid"
 #: The pose cubes' item, which the page moves by node like the voxel grid (index.html
 #: matches it the same way).
 POSE_CUBES_LABEL = "pose cubes"
+#: The finished objects' item, splats or meshes (index.html matches it: it replaces the
+#: previews).
+FINAL_OBJECTS_LABEL = "objects"
 
 
 def bundle_root() -> str:
@@ -255,6 +260,16 @@ def _temporal_group(members: list[dict], label: str) -> dict:
     }
 
 
+def _world_mesh(root: Path, label: str) -> list[dict]:
+    """The whole scene as a mesh: ``world.glb``, or a clip's ``world/{frame:03d}.glb`` as
+    one temporal item. Only for a ``root`` known to be fully written."""
+    if (flat := root / "world.glb").is_file():
+        return [_asset_source(flat, label)]
+    if per_frame := sorted((root / "world").glob("*.glb")):
+        return [_temporal_source(per_frame, label)]
+    return []
+
+
 def _splat_sources(gaussians: Path, complete: bool) -> list[dict]:
     """World + background splat messages, compressed flavour preferred.
 
@@ -279,7 +294,7 @@ def _splat_sources(gaussians: Path, complete: bool) -> list[dict]:
     """
     out = []
     # "background": the page loads it hidden (viewer/index.html HIDDEN_LABELS)
-    for stem, label in (("world", "objects"), ("background", "background")):
+    for stem, label in (("world", FINAL_OBJECTS_LABEL), ("background", "background")):
         if per_frame := (_plys(gaussians / stem, "*") if complete else []):
             out.append(_temporal_source(per_frame, label))
         elif flat := _plys(gaussians, stem):
@@ -311,14 +326,8 @@ def _voxel_grid_source(run_dir: Path) -> list[dict]:
     if not done:
         return []
     root = done[-1].parent
-    if (flat := root / "world.glb").is_file():
-        source = _asset_source(flat, VOXEL_GRID_LABEL)
-    elif per_frame := sorted((root / "world").glob("*.glb")):
-        source = _temporal_source(per_frame, VOXEL_GRID_LABEL)
-    else:
-        return []
-    source["id"] = f"voxels-{root.parent.name}"
-    return [source]
+    return [{**source, "id": f"voxels-{root.parent.name}"}
+            for source in _world_mesh(root, VOXEL_GRID_LABEL)]
 
 
 def _preview_splat_sources(run_dir: Path) -> list[dict]:
@@ -436,28 +445,33 @@ def _cameras(colmap_dir: Path) -> list[dict]:
 
 def _sources_for(run_dir: Path, complete: bool,
                  intermediate: bool = True) -> tuple[list[dict], bool]:
-    """``(sources, has_splats)`` — every source the run has produced so far.
+    """``(sources, has_objects)`` — every source the run has produced so far.
 
     An add-only list. Cameras + depth cloud come from ``preprocessing/``, and the
-    finished reconstruction adds only its world + background splats (and the completed
-    ``environment.glb``, if any) on top.
+    finished reconstruction adds only its world + background splats (the objects' meshes
+    when it has no world splats, and the completed ``environment.glb``, if any) on top.
     ``final/colmap/`` is a fallback for a run whose preprocessing wrote none — its
     cameras are the same input cameras, so loading both would double the frustums.
 
-    Until FINAL's splats exist, the newest per-object previews stand in for them
-    (:func:`_preview_splat_sources`), and count as splats for ``has_splats``.
+    Until FINAL's objects exist, the newest per-object previews stand in for them
+    (:func:`_preview_splat_sources`), and count for ``has_objects``. The background alone
+    does not: it lands before a mesh method's objects, and shows none of them.
 
     Without ``intermediate`` the blocks' previews (splats, voxel grid, pose cubes) are left
     out: the inputs, then the finished reconstruction.
 
-    ``has_splats`` rides along because :func:`write_manifest` needs it for
+    ``has_objects`` rides along because :func:`write_manifest` needs it for
     ``hidePoints``; asking :func:`_splat_sources` again there would repeat every
     probe it just did (a per-frame directory scan on a dynamic run), on every tick.
     """
     final_dir = Path(run_dir) / "final"
     msgs = _cameras(Path(run_dir) / "preprocessing" / "colmap") or _cameras(final_dir / "colmap")
-    splats = _splat_sources(final_dir / "gaussians", complete)
-    previews = [] if splats or not intermediate else _preview_splat_sources(Path(run_dir))
+    final = _splat_sources(final_dir / "gaussians", complete)
+    objects = any(s["label"] == FINAL_OBJECTS_LABEL for s in final)
+    if complete and not objects:
+        meshes = _world_mesh(final_dir / "meshes", FINAL_OBJECTS_LABEL)
+        final, objects = meshes + final, bool(meshes)
+    previews = [] if objects or not intermediate else _preview_splat_sources(Path(run_dir))
     voxel_grid = _voxel_grid_source(Path(run_dir)) if intermediate else []
     cubes = Path(run_dir) / "pose_cubes.glb"   # written once, atomically: no sentinel needed
     pose_cubes = ([_asset_source(cubes, POSE_CUBES_LABEL)]
@@ -471,8 +485,8 @@ def _sources_for(run_dir: Path, complete: bool,
     input_tracks = Path(run_dir) / "preprocessing" / "tracks_3d.npz"
     if input_tracks.is_file():
         tracks.insert(0, _asset_source(input_tracks, INPUT_TRACKS_LABEL))
-    return (msgs + splats + previews + voxel_grid + pose_cubes + environment + tracks,
-            bool(splats or previews))
+    return (msgs + final + previews + voxel_grid + pose_cubes + environment + tracks,
+            objects or bool(previews))
 
 
 # Last payload published per manifest path, so an unchanged one is not rewritten.
@@ -505,16 +519,16 @@ def write_manifest(run_dir: Path, done: bool = False, intermediate: bool = True)
     payload is not rewritten: the content is already on disk and re-publishing it
     is pure churn on the event-loop thread.
     """
-    sources, has_splats = _sources_for(run_dir, complete=done, intermediate=intermediate)
+    sources, has_objects = _sources_for(run_dir, complete=done, intermediate=intermediate)
     payload = json.dumps({
         "sources": sources,
         "done": done,
-        # True from the tick the splats exist — see this module's docstring for why
+        # True from the tick the objects exist — see this module's docstring for why
         # this is a display request and not a decision about what to load.
-        "hidePoints": has_splats,
+        "hidePoints": has_objects,
         # Same trigger, a separate flag: the voxel-grid preview is superseded
         # (not replaced — it stays loaded) once the real reconstruction lands.
-        "hideVoxelGrid": has_splats,
+        "hideVoxelGrid": has_objects,
         # Where the run streams each object's current placement while optimising its pose
         # (the method's live_poses); the page moves the previews by it. Named once the file
         # exists: a run that never writes it (dynamic) is then not polled for it.
